@@ -17,6 +17,7 @@ const useSsl =
 const pool = new Pool({
   connectionString,
   ssl: useSsl ? { rejectUnauthorized: false } : false,
+  min: 1,
   max: 10,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000,

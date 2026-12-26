@@ -5,7 +5,7 @@ const http = require('node:http');
 const { pool, query } = require('../server/db');
 const { initDb } = require('../server/initDb');
 const { stepMatch, createSimulator, pruneOldBalls } = require('../server/simulator');
-const app = require('../server/index');
+const { app } = require('../server/index');
 
 const TEST_MATCH_ID = `test-sim-${Date.now()}`;
 

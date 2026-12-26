@@ -62,13 +62,18 @@ async function pruneOldBalls(client, matchId, currentLoopNum) {
 
 /**
  * Advance a match by one simulated delivery inside a single DB transaction.
- * Resumes seamlessly from saved DB position after restarts and rolls over loops
- * without ever resetting seq.
+ * Uses 2 queries (lock+count, then single CTE insert+update) to minimize DB round trips.
  */
 async function stepMatch(matchId = 'demo') {
   return withTransaction(async (client) => {
     const { rows: matchRows } = await client.query(
-      'SELECT * FROM matches WHERE id = $1 FOR UPDATE',
+      `SELECT m.*,
+              (SELECT COUNT(*)::int
+               FROM balls b
+               WHERE b.match_id = m.id AND b.loop_num = m.loop_num) AS bowled_count
+       FROM matches m
+       WHERE m.id = $1
+       FOR UPDATE OF m`,
       [matchId]
     );
     if (matchRows.length === 0) {
@@ -76,6 +81,7 @@ async function stepMatch(matchId = 'demo') {
     }
 
     let match = matchRows[0];
+    let bowledCount = match.bowled_count;
     let rolledOver = false;
 
     if (match.status === 'completed') {
@@ -94,40 +100,32 @@ async function stepMatch(matchId = 'demo') {
         target: null,
         result_text: null,
       };
+      bowledCount = 0;
       rolledOver = true;
     }
 
-    const plan = getMatchPlan(match.loop_num, match.overs_limit);
-
-    const { rows: countRows } = await client.query(
-      'SELECT COUNT(*)::int AS bowled_count FROM balls WHERE match_id = $1 AND loop_num = $2',
-      [matchId, match.loop_num]
-    );
-    const bowledCount = countRows[0].bowled_count;
+    let plan = getMatchPlan(match.loop_num, match.overs_limit);
 
     // Defensive rollover if DB was left with all deliveries bowled
     if (bowledCount >= plan.deliveries.length) {
       const nextLoop = match.loop_num + 1;
       await pruneOldBalls(client, matchId, nextLoop);
-      const nextPlan = getMatchPlan(nextLoop, match.overs_limit);
-      return insertDeliveryAndUpdateMatch(client, {
-        match: {
-          ...match,
-          loop_num: nextLoop,
-          current_innings: 1,
-          batting_team: match.team_home,
-          bowling_team: match.team_away,
-          status: 'live',
-          runs: 0,
-          wickets: 0,
-          legal_balls: 0,
-          target: null,
-          result_text: null,
-        },
-        plan: nextPlan,
-        deliveryIndex: 0,
-        rolledOver: true,
-      });
+      match = {
+        ...match,
+        loop_num: nextLoop,
+        current_innings: 1,
+        batting_team: match.team_home,
+        bowling_team: match.team_away,
+        status: 'live',
+        runs: 0,
+        wickets: 0,
+        legal_balls: 0,
+        target: null,
+        result_text: null,
+      };
+      bowledCount = 0;
+      rolledOver = true;
+      plan = getMatchPlan(nextLoop, match.overs_limit);
     }
 
     return insertDeliveryAndUpdateMatch(client, {
@@ -143,22 +141,59 @@ async function insertDeliveryAndUpdateMatch(client, { match, plan, deliveryIndex
   const delivery = plan.deliveries[deliveryIndex];
   const nextSeq = match.last_seq + 1;
 
-  const { rows: insertedRows } = await client.query(
-    `INSERT INTO balls (
-       match_id, seq, loop_num, innings, over_num, ball_num, legal_ball_in_over,
-       batting_team, batsman, non_striker, bowler,
-       runs_off_bat, extras, extra_type, total_runs,
-       is_legal, is_four, is_six, is_wicket, wicket_type, player_out,
-       commentary, score_runs, score_wickets, score_legal_balls
+  const isInnings1End = deliveryIndex + 1 === plan.innings1.balls.length;
+  const isMatchEnd = deliveryIndex + 1 === plan.deliveries.length;
+
+  let newStatus = 'live';
+  let newResultText = null;
+  if (isMatchEnd) {
+    newStatus = 'completed';
+    newResultText = plan.resultText;
+  } else if (isInnings1End) {
+    newStatus = 'innings_break';
+  }
+
+  const newTarget = delivery.innings === 2 || isInnings1End ? plan.target : null;
+  const newBattingTeam = delivery.innings === 1 ? match.team_home : match.team_away;
+  const newBowlingTeam = delivery.innings === 1 ? match.team_away : match.team_home;
+
+  const { rows } = await client.query(
+    `WITH inserted AS (
+       INSERT INTO balls (
+         match_id, seq, loop_num, innings, over_num, ball_num, legal_ball_in_over,
+         batting_team, batsman, non_striker, bowler,
+         runs_off_bat, extras, extra_type, total_runs,
+         is_legal, is_four, is_six, is_wicket, wicket_type, player_out,
+         commentary, score_runs, score_wickets, score_legal_balls
+       )
+       VALUES (
+         $1, $2, $3, $4, $5, $6, $7,
+         $8, $9, $10, $11,
+         $12, $13, $14, $15,
+         $16, $17, $18, $19, $20, $21,
+         $22, $23, $24, $25
+       )
+       RETURNING *
+     ),
+     updated AS (
+       UPDATE matches
+       SET loop_num = $3,
+           current_innings = $26,
+           batting_team = $27,
+           bowling_team = $28,
+           status = $29,
+           runs = $30,
+           wickets = $31,
+           legal_balls = $32,
+           target = $33,
+           last_seq = $2,
+           result_text = $34,
+           updated_at = NOW()
+       WHERE id = $1
+       RETURNING *
      )
-     VALUES (
-       $1, $2, $3, $4, $5, $6, $7,
-       $8, $9, $10, $11,
-       $12, $13, $14, $15,
-       $16, $17, $18, $19, $20, $21,
-       $22, $23, $24, $25
-     )
-     RETURNING *`,
+     SELECT row_to_json(inserted.*) AS ball, row_to_json(updated.*) AS match
+     FROM inserted, updated`,
     [
       match.id,
       nextSeq,
@@ -181,48 +216,10 @@ async function insertDeliveryAndUpdateMatch(client, { match, plan, deliveryIndex
       delivery.isWicket,
       delivery.wicketType,
       delivery.playerOut,
-      null, // commentary stays null in Step 2
+      null, // commentary stays null for now
       delivery.scoreRuns,
       delivery.scoreWickets,
       delivery.scoreLegalBalls,
-    ]
-  );
-
-  const isInnings1End = deliveryIndex + 1 === plan.innings1.balls.length;
-  const isMatchEnd = deliveryIndex + 1 === plan.deliveries.length;
-
-  let newStatus = 'live';
-  let newResultText = null;
-  if (isMatchEnd) {
-    newStatus = 'completed';
-    newResultText = plan.resultText;
-  } else if (isInnings1End) {
-    newStatus = 'innings_break';
-  }
-
-  const newTarget = delivery.innings === 2 || isInnings1End ? plan.target : null;
-  const newBattingTeam = delivery.innings === 1 ? match.team_home : match.team_away;
-  const newBowlingTeam = delivery.innings === 1 ? match.team_away : match.team_home;
-
-  const { rows: updatedMatchRows } = await client.query(
-    `UPDATE matches
-     SET loop_num = $2,
-         current_innings = $3,
-         batting_team = $4,
-         bowling_team = $5,
-         status = $6,
-         runs = $7,
-         wickets = $8,
-         legal_balls = $9,
-         target = $10,
-         last_seq = $11,
-         result_text = $12,
-         updated_at = NOW()
-     WHERE id = $1
-     RETURNING *`,
-    [
-      match.id,
-      match.loop_num,
       delivery.innings,
       newBattingTeam,
       newBowlingTeam,
@@ -231,15 +228,14 @@ async function insertDeliveryAndUpdateMatch(client, { match, plan, deliveryIndex
       delivery.scoreWickets,
       delivery.scoreLegalBalls,
       newTarget,
-      nextSeq,
       newResultText,
     ]
   );
 
   return {
     rolledOver,
-    ball: formatBallRow(insertedRows[0]),
-    match: updatedMatchRows[0],
+    ball: formatBallRow(rows[0].ball),
+    match: rows[0].match,
   };
 }
 
@@ -254,6 +250,7 @@ function createSimulator({
   matchId = 'demo',
   intervalMs = Number(process.env.BALL_INTERVAL_MS) || 2500,
   stepFn = stepMatch,
+  onBallSaved = null,
   logger = console,
 } = {}) {
   let running = false;
@@ -301,6 +298,13 @@ function createSimulator({
     try {
       const result = await stepFn(matchId);
       if (result && result.ball) {
+        if (typeof onBallSaved === 'function') {
+          try {
+            onBallSaved(result);
+          } catch (err) {
+            logger.error(`[simulator] onBallSaved callback error: ${err.message}`);
+          }
+        }
         const b = result.ball;
         logger.log(
           `[simulator] loop=${b.loopNum} seq=${b.seq} inn=${b.innings} ${b.over}.${b.legalBallInOver} ${b.batsman} ${b.totalRuns}r${b.isWicket ? ' W' : ''} (${b.scoreRuns}/${b.scoreWickets})`
