@@ -293,6 +293,34 @@ function createSimulator({
     }
   }
 
+  async function runLockedStep(targetMatchId) {
+    isTickRunning = true;
+    activeTickPromise = (async () => {
+      try {
+        const result = await stepFn(targetMatchId);
+        if (result && result.ball) {
+          if (typeof onBallSaved === 'function') {
+            try {
+              onBallSaved(result);
+            } catch (err) {
+              logger.error(`[simulator] onBallSaved callback error: ${err.message}`);
+            }
+          }
+          const b = result.ball;
+          logger.log(
+            `[simulator] loop=${b.loopNum} seq=${b.seq} inn=${b.innings} ${b.over}.${b.legalBallInOver} ${b.batsman} ${b.totalRuns}r${b.isWicket ? ' W' : ''} (${b.scoreRuns}/${b.scoreWickets})`
+          );
+        }
+        return result;
+      } finally {
+        isTickRunning = false;
+        activeTickPromise = null;
+      }
+    })();
+
+    return activeTickPromise;
+  }
+
   async function onTick() {
     if (!running) return;
 
@@ -313,32 +341,24 @@ function createSimulator({
       return;
     }
 
-    isTickRunning = true;
-    activeTickPromise = (async () => {
-      try {
-        const result = await stepFn(matchId);
-        if (result && result.ball) {
-          if (typeof onBallSaved === 'function') {
-            try {
-              onBallSaved(result);
-            } catch (err) {
-              logger.error(`[simulator] onBallSaved callback error: ${err.message}`);
-            }
-          }
-          const b = result.ball;
-          logger.log(
-            `[simulator] loop=${b.loopNum} seq=${b.seq} inn=${b.innings} ${b.over}.${b.legalBallInOver} ${b.batsman} ${b.totalRuns}r${b.isWicket ? ' W' : ''} (${b.scoreRuns}/${b.scoreWickets})`
-          );
-        }
-      } catch (err) {
-        logger.error(`[simulator] DB/step failed (will retry same ball): ${err.message}`);
-      } finally {
-        isTickRunning = false;
-        activeTickPromise = null;
-      }
-    })();
+    try {
+      await runLockedStep(matchId);
+    } catch (err) {
+      logger.error(`[simulator] DB/step failed (will retry same ball): ${err.message}`);
+    }
+  }
 
-    await activeTickPromise;
+  // Serializes manual admin /simulate calls with any active timer tick
+  let manualQueue = Promise.resolve();
+  function triggerStep(targetMatchId = matchId) {
+    const run = manualQueue.then(async () => {
+      if (activeTickPromise) {
+        await activeTickPromise.catch(() => {});
+      }
+      return runLockedStep(targetMatchId);
+    });
+    manualQueue = run.catch(() => {});
+    return run;
   }
 
   function start() {
@@ -370,6 +390,7 @@ function createSimulator({
     start,
     stop,
     waitForIdle,
+    triggerStep,
     isRunning: () => running,
     isTickActive: () => isTickRunning,
   };

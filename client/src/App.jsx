@@ -1,9 +1,20 @@
+import { useEffect, useState } from 'react';
+import { getStoredAuth, setUnauthorizedHandler } from './api/client';
 import { useMatchSocket } from './hooks/useMatchSocket';
+import AuthBar from './components/AuthBar';
 import Scoreboard from './components/Scoreboard';
 import BallFeed from './components/BallFeed';
 
 export default function App() {
+  const [auth, setAuth] = useState(() => getStoredAuth());
   const { match, balls, connectionState, loading, error, retry } = useMatchSocket('demo');
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setAuth({ token: null, user: null });
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
 
   return (
     <div className="app-shell">
@@ -19,6 +30,8 @@ export default function App() {
       </header>
 
       <main id="main-content" className="app-main" tabIndex={-1}>
+        <AuthBar user={auth.user} onAuthChange={setAuth} />
+
         {loading && (
           <div className="card state-card" role="status" aria-live="polite">
             <p className="state-title">Loading live match…</p>

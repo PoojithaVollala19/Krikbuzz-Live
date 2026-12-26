@@ -3,6 +3,7 @@ const { query } = require('../db');
 const { formatOvers, calculateRunRate, computeInningsStats } = require('../score');
 const { TEAMS } = require('../data/demoMatch');
 const { formatBallRow } = require('../simulator');
+const { requireAuth, requireAdmin } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -96,6 +97,41 @@ router.get('/:id/balls', async (req, res, next) => {
     res.json({ balls: ballRows.map(formatBallRow) });
   } catch (err) {
     next(err);
+  }
+});
+
+// POST /api/matches/:id/simulate (admin only)
+router.post('/:id/simulate', requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    const matchId = req.params.id;
+    const { rows: matchRows } = await query(
+      'SELECT id FROM matches WHERE id = $1',
+      [matchId]
+    );
+    if (matchRows.length === 0) {
+      return res.status(404).json({ error: 'Match not found' });
+    }
+
+    const simControl = req.app.locals.simulatorControl;
+    if (!simControl || !simControl.isLockHolder()) {
+      return res.status(503).json({ error: 'This server does not hold the simulator lock' });
+    }
+
+    const result = await simControl.triggerStep(matchId);
+    return res.json({
+      status: 'ok',
+      ball: result.ball,
+      match: {
+        id: result.match.id,
+        loopNum: result.match.loop_num,
+        lastSeq: result.match.last_seq,
+        status: result.match.status,
+        runs: result.match.runs,
+        wickets: result.match.wickets,
+      },
+    });
+  } catch (err) {
+    return next(err);
   }
 });
 

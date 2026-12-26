@@ -4,6 +4,7 @@ const http = require('http');
 const path = require('path');
 const express = require('express');
 const { pool, checkConnection } = require('./db');
+const authRouter = require('./routes/auth');
 const matchesRouter = require('./routes/matches');
 const { createSimulator, createSimulatorLeader } = require('./simulator');
 const { createWsHub } = require('./ws');
@@ -12,6 +13,8 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 
+// Trust Render's reverse proxy so req.ip reflects the real client IP for rate limiting
+app.set('trust proxy', 1);
 app.use(express.json());
 
 // Required contract: GET /api/health -> { "status": "ok" }
@@ -24,6 +27,7 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
+app.use('/api/auth', authRouter);
 app.use('/api/matches', matchesRouter);
 
 // Unknown /api routes always return JSON 404 (never HTML)
@@ -54,6 +58,10 @@ async function startServer() {
     console.error('[server] Startup failed: DATABASE_URL environment variable is required.');
     process.exit(1);
   }
+  if (!process.env.JWT_SECRET || !process.env.JWT_SECRET.trim()) {
+    console.error('[server] Startup failed: JWT_SECRET environment variable is required.');
+    process.exit(1);
+  }
 
   // Warm the database pool before starting the simulator
   try {
@@ -74,6 +82,11 @@ async function startServer() {
   const leader = simulatorEnabled
     ? createSimulatorLeader({ matchId: 'demo', simulator })
     : null;
+
+  app.locals.simulatorControl = {
+    isLockHolder: () => Boolean(leader?.isLockHolder()),
+    triggerStep: (id) => simulator.triggerStep(id),
+  };
 
   await new Promise((resolve) => {
     server.listen(PORT, HOST, () => {
