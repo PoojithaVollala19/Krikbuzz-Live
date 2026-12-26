@@ -1,6 +1,6 @@
 const { withTransaction } = require('./db');
-const { formatOvers } = require('./score');
-const { generateDemoMatch } = require('./data/demoMatch');
+const { formatOvers, computeInningsStats } = require('./score');
+const { TEAMS, generateDemoMatch } = require('./data/demoMatch');
 
 const MAX_RETAINED_LOOPS = 100;
 const planCache = new Map();
@@ -232,10 +232,23 @@ async function insertDeliveryAndUpdateMatch(client, { match, plan, deliveryIndex
     ]
   );
 
+  const innings1Count = plan.innings1.balls.length;
+  const inningsBalls =
+    delivery.innings === 1
+      ? plan.innings1.balls.slice(0, deliveryIndex + 1)
+      : plan.innings2.balls.slice(0, deliveryIndex + 1 - innings1Count);
+  const battingLineup = TEAMS[newBattingTeam]?.players || [];
+  const stats = computeInningsStats(inningsBalls, battingLineup);
+
   return {
     rolledOver,
     ball: formatBallRow(rows[0].ball),
     match: rows[0].match,
+    batters: {
+      striker: stats.striker,
+      nonStriker: stats.nonStriker,
+    },
+    bowler: stats.bowler,
   };
 }
 

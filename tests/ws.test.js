@@ -123,6 +123,9 @@ describe('WebSocket hub (/ws)', () => {
       assert.equal(Number.isInteger(received[0].seq), true);
       assert.ok(received[0].ball);
       assert.ok(received[0].scoreboard);
+      assert.ok(received[0].scoreboard.batters?.striker);
+      assert.ok(received[0].scoreboard.batters?.nonStriker);
+      assert.ok(received[0].scoreboard.bowler);
     } finally {
       ws.close();
     }
@@ -206,9 +209,17 @@ describe('WebSocket hub (/ws)', () => {
     ws.pong = () => {};
     ws._sender.pong = () => {};
 
-    // Wait for >= 2 ping cycles (pingIntervalMs = 120ms)
-    await new Promise((r) => setTimeout(r, 380));
+    // Wait up to 1500ms for >= 2 ping cycles (pingIntervalMs = 120ms) to terminate the dead socket
+    const deadline = Date.now() + 1500;
+    while (
+      Date.now() < deadline &&
+      (ws.readyState === WebSocket.OPEN || wsHub.getClientCount(TEST_MATCH_ID) > 0)
+    ) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
     assert.notEqual(ws.readyState, WebSocket.OPEN);
+    assert.equal(wsHub.getClientCount(TEST_MATCH_ID), 0);
     try {
       ws.terminate();
     } catch (_) {}

@@ -1,0 +1,110 @@
+function describeResult(ball) {
+  if (ball.isWicket) {
+    const method = ball.wicketType ? ` (${ball.wicketType})` : '';
+    return {
+      badge: 'OUT',
+      badgeKind: 'wicket',
+      detail: `WICKET! ${ball.playerOut || ball.batsman} out${method}`,
+    };
+  }
+  if (ball.extraType === 'wide') {
+    return {
+      badge: 'WD',
+      badgeKind: 'extra',
+      detail: `Wide, ${ball.totalRuns} run${ball.totalRuns === 1 ? '' : 's'}`,
+    };
+  }
+  if (ball.extraType === 'noball') {
+    const batPart = ball.runsOffBat > 0 ? ` + ${ball.runsOffBat} off bat` : '';
+    return {
+      badge: 'NB',
+      badgeKind: 'extra',
+      detail: `No ball${batPart} (${ball.totalRuns} total)`,
+    };
+  }
+  if (ball.extraType === 'bye' || ball.extraType === 'legbye') {
+    const label = ball.extraType === 'bye' ? 'Bye' : 'Leg bye';
+    return {
+      badge: ball.extraType === 'bye' ? 'B' : 'LB',
+      badgeKind: 'extra',
+      detail: `${ball.extras} ${label.toLowerCase()}${ball.extras === 1 ? '' : 's'}`,
+    };
+  }
+  if (ball.isFour) {
+    return {
+      badge: 'FOUR',
+      badgeKind: 'four',
+      detail: 'FOUR! 4 runs',
+    };
+  }
+  if (ball.isSix) {
+    return {
+      badge: 'SIX',
+      badgeKind: 'six',
+      detail: 'SIX! 6 runs',
+    };
+  }
+  if (ball.runsOffBat === 0) {
+    return {
+      badge: '0',
+      badgeKind: 'dot',
+      detail: 'No run',
+    };
+  }
+  return {
+    badge: String(ball.runsOffBat),
+    badgeKind: 'run',
+    detail: `${ball.runsOffBat} run${ball.runsOffBat === 1 ? '' : 's'}`,
+  };
+}
+
+export default function BallFeed({ balls }) {
+  return (
+    <section className="card feed-card" aria-labelledby="feed-heading">
+      <div className="feed-header">
+        <h2 id="feed-heading" className="section-title">
+          Ball-by-ball feed
+        </h2>
+        <span className="muted feed-count">{balls.length} shown</span>
+      </div>
+
+      {balls.length === 0 ? (
+        <div className="empty-state" role="status">
+          <p>No deliveries yet for this innings. Waiting for the next ball…</p>
+        </div>
+      ) : (
+        <ol className="ball-list" id="ball-feed">
+          {balls.map((ball) => {
+            const outcome = describeResult(ball);
+            return (
+              <li
+                key={ball.seq}
+                className={`ball-row ball-row--${outcome.badgeKind}`}
+              >
+                <div className="ball-row__left">
+                  <span className="ball-over">
+                    {ball.over}.{ball.ball}
+                  </span>
+                  <span className={`outcome-badge outcome-badge--${outcome.badgeKind}`}>
+                    {outcome.badge}
+                  </span>
+                </div>
+
+                <div className="ball-row__body">
+                  <p className="ball-matchup">
+                    {ball.bowler} to {ball.batsman}
+                  </p>
+                  <p className="ball-result">{outcome.detail}</p>
+                </div>
+
+                <span className="ball-score-snap">
+                  {ball.scoreRuns}/{ball.scoreWickets}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
+  );
+}

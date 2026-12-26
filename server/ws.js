@@ -9,13 +9,15 @@ const CLOSE_CODES = {
   MATCH_NOT_FOUND: 4004,
 };
 
-function buildScoreboard(ball, match = null) {
+function buildScoreboard(ball, match = null, extraStats = null) {
   if (match) {
     return {
       runs: match.runs,
       wickets: match.wickets,
       overs: formatOvers(match.legal_balls),
+      legalBalls: match.legal_balls,
       runRate: calculateRunRate(match.runs, match.legal_balls),
+      oversLimit: match.overs_limit,
       currentInnings: match.current_innings,
       currentOver: ball.over,
       loopNum: match.loop_num,
@@ -25,6 +27,8 @@ function buildScoreboard(ball, match = null) {
       bowlingTeam: match.bowling_team,
       resultText: match.result_text,
       lastSeq: match.last_seq,
+      batters: extraStats?.batters || null,
+      bowler: extraStats?.bowler || null,
     };
   }
 
@@ -32,6 +36,7 @@ function buildScoreboard(ball, match = null) {
     runs: ball.scoreRuns,
     wickets: ball.scoreWickets,
     overs: formatOvers(ball.scoreLegalBalls),
+    legalBalls: ball.scoreLegalBalls,
     runRate: calculateRunRate(ball.scoreRuns, ball.scoreLegalBalls),
     currentInnings: ball.innings,
     currentOver: ball.over,
@@ -41,13 +46,13 @@ function buildScoreboard(ball, match = null) {
   };
 }
 
-function formatBallMessage(ball, match = null) {
+function formatBallMessage(ball, match = null, extraStats = null) {
   return {
     type: 'ball',
     seq: ball.seq,
     matchId: ball.matchId,
     ball,
-    scoreboard: buildScoreboard(ball, match),
+    scoreboard: buildScoreboard(ball, match, extraStats),
   };
 }
 
@@ -119,7 +124,13 @@ function createWsHub({
       });
     }
 
-    broadcastToMatch(matchId, formatBallMessage(result.ball, result.match));
+    broadcastToMatch(
+      matchId,
+      formatBallMessage(result.ball, result.match, {
+        batters: result.batters,
+        bowler: result.bowler,
+      })
+    );
   }
 
   async function handleConnection(ws, request) {
