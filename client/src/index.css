@@ -670,3 +670,258 @@ body {
   flex-wrap: wrap;
 }
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.tabs-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.375rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.3rem;
+}
+
+.tab-btn {
+  min-block-size: 44px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tab-btn--active {
+  background: var(--brand);
+  color: #ffffff;
+}
+
+.predict-target-pill {
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.predict-rules {
+  margin-bottom: 0.75rem;
+}
+
+.banner--locked {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+}
+
+.predict-feedback {
+  margin: 0.625rem 0 0;
+  padding: 0.5rem 0.7rem;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.predict-feedback--ok {
+  background: var(--live-bg);
+  color: var(--live);
+}
+
+.predict-feedback--error {
+  background: var(--wicket-bg);
+  color: var(--wicket);
+}
+
+.bucket-grid {
+  margin-top: 0.75rem;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+}
+
+.bucket-btn {
+  min-block-size: 68px;
+  padding: 0.6rem 0.35rem;
+  border: 2px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-alt);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  cursor: pointer;
+}
+
+.bucket-btn:hover:not(:disabled) {
+  border-color: var(--brand);
+  background: #ecfdf5;
+}
+
+.bucket-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.bucket-btn--selected {
+  border-color: var(--brand);
+  background: #d1fae5;
+  opacity: 1 !important;
+}
+
+.bucket-btn__title {
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+
+.bucket-btn__hint {
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.past-predictions {
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.subsection-title {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.past-list {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.past-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  font-size: 0.82rem;
+}
+
+.past-row__over {
+  display: block;
+  font-weight: 700;
+}
+
+.past-row__pick {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.pts-badge {
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 0.2rem 0.5rem;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.pts-badge--exact {
+  background: var(--live-bg);
+  color: var(--live);
+}
+
+.pts-badge--near {
+  background: var(--four-bg);
+  color: var(--four);
+}
+
+.pts-badge--zero {
+  background: #e2e8f0;
+  color: var(--muted);
+}
+
+.pts-badge--pending {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+.lb-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.lb-table th,
+.lb-table td {
+  padding: 0.55rem 0.45rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+.lb-table th {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
+.lb-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.lb-table th:first-child,
+.lb-table td:first-child {
+  text-align: center;
+  width: 36px;
+}
+
+.lb-row--me {
+  background: #ecfdf5;
+  font-weight: 700;
+}
+
+.lb-name {
+  overflow-wrap: anywhere;
+}
+
+.you-pill {
+  display: inline-block;
+  margin-left: 0.35rem;
+  padding: 0.05rem 0.35rem;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.lb-pts {
+  font-weight: 800;
+}
+
+

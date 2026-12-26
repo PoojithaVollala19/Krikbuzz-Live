@@ -6,6 +6,8 @@ const express = require('express');
 const { pool, checkConnection } = require('./db');
 const authRouter = require('./routes/auth');
 const matchesRouter = require('./routes/matches');
+const predictionsRouter = require('./routes/predictions');
+const { scorePendingPredictions, getLeaderboard } = require('./predictions');
 const { createSimulator, createSimulatorLeader } = require('./simulator');
 const { createWsHub } = require('./ws');
 
@@ -29,6 +31,7 @@ app.get('/api/health', async (req, res) => {
 
 app.use('/api/auth', authRouter);
 app.use('/api/matches', matchesRouter);
+app.use('/api/matches', predictionsRouter);
 
 // Unknown /api routes always return JSON 404 (never HTML)
 app.use('/api', (req, res) => {
@@ -63,19 +66,52 @@ async function startServer() {
     process.exit(1);
   }
 
-  // Warm the database pool before starting the simulator
+  // Warm the database pool and score any completed overs missed before restart
   try {
     await checkConnection();
     console.log('[db] Connection warmed');
+    const caughtUp = await scorePendingPredictions('demo');
+    if (caughtUp > 0) {
+      console.log(`[predictions] Scored ${caughtUp} missed prediction(s) on startup`);
+    }
   } catch (err) {
     console.warn(`[db] Warmup failed (will retry): ${err.message}`);
   }
 
   const server = http.createServer(app);
   const wsHub = createWsHub({ server });
+
+  function schedulePredictionScoring(result) {
+    if (!result || !result.ball || !result.match) return;
+    const { ball, match } = result;
+    const overEnded = ball.isLegal && ball.legalBallInOver === 6;
+    const inningsEnded = match.status === 'innings_break' || match.status === 'completed';
+    if (!overEnded && !inningsEnded) return;
+
+    // Run asynchronously after ball broadcast so scoring never delays the next ball
+    setImmediate(async () => {
+      try {
+        const scoredCount = await scorePendingPredictions(ball.matchId);
+        if (scoredCount > 0) {
+          const leaderboard = await getLeaderboard(ball.matchId);
+          wsHub.broadcastToMatch(ball.matchId, {
+            type: 'leaderboard',
+            matchId: ball.matchId,
+            leaderboard,
+          });
+        }
+      } catch (err) {
+        console.error('[predictions] Async scoring failed:', err.message);
+      }
+    });
+  }
+
   const simulator = createSimulator({
     matchId: 'demo',
-    onBallSaved: (result) => wsHub.broadcastBall(result),
+    onBallSaved: (result) => {
+      wsHub.broadcastBall(result);
+      schedulePredictionScoring(result);
+    },
   });
 
   const simulatorEnabled = process.env.ENABLE_SIMULATOR !== 'false';

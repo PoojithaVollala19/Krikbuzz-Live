@@ -262,10 +262,75 @@ function computeInningsStats(balls, battingOrder) {
   };
 }
 
+const PREDICTION_BUCKETS = ['0-5', '6-10', '11+'];
+
+function runsToBucket(runs) {
+  const safeRuns = Math.max(0, Number(runs) || 0);
+  if (safeRuns <= 5) return '0-5';
+  if (safeRuns <= 10) return '6-10';
+  return '11+';
+}
+
+function scorePrediction(predictedBucket, actualRuns) {
+  const predIdx = PREDICTION_BUCKETS.indexOf(predictedBucket);
+  if (predIdx === -1) {
+    throw new Error(`Invalid prediction bucket: ${predictedBucket}`);
+  }
+  const actualBucket = runsToBucket(actualRuns);
+  const actualIdx = PREDICTION_BUCKETS.indexOf(actualBucket);
+  const distance = Math.abs(predIdx - actualIdx);
+  const points = distance === 0 ? 10 : distance === 1 ? 3 : 0;
+  return {
+    actualRuns: Number(actualRuns),
+    actualBucket,
+    points,
+  };
+}
+
+/**
+ * Determine the single next predictable { loopNum, innings, over } for a match.
+ * - An over locks as soon as its first delivery (including wide/noball) is saved.
+ * - During the last over of innings 1, the next target is innings 2 over 1.
+ * - During the last over of innings 2 (or completed), the next target is loopNum + 1, innings 1, over 1.
+ */
+function getNextPredictableTarget(matchRow, latestBallInCurrentInnings = null) {
+  const loopNum = Number(matchRow.loop_num);
+  const oversLimit = Number(matchRow.overs_limit);
+  const currentInnings = Number(matchRow.current_innings);
+  const status = matchRow.status;
+
+  if (status === 'completed') {
+    return { loopNum: loopNum + 1, innings: 1, over: 1 };
+  }
+
+  if (status === 'innings_break') {
+    return { loopNum, innings: 2, over: 1 };
+  }
+
+  if (!latestBallInCurrentInnings) {
+    return { loopNum, innings: currentInnings, over: 1 };
+  }
+
+  const latestOver = Number(latestBallInCurrentInnings.over_num ?? latestBallInCurrentInnings.over);
+  if (latestOver < oversLimit) {
+    return { loopNum, innings: currentInnings, over: latestOver + 1 };
+  }
+
+  if (currentInnings === 1) {
+    return { loopNum, innings: 2, over: 1 };
+  }
+
+  return { loopNum: loopNum + 1, innings: 1, over: 1 };
+}
+
 module.exports = {
+  PREDICTION_BUCKETS,
   formatOvers,
   calculateRunRate,
   isLegalExtra,
   applyDelivery,
   computeInningsStats,
+  runsToBucket,
+  scorePrediction,
+  getNextPredictableTarget,
 };

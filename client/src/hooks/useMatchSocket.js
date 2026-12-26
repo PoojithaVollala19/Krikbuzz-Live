@@ -6,6 +6,7 @@ const MAX_FEED_ROWS = 100;
 export function useMatchSocket(matchId = 'demo') {
   const [match, setMatch] = useState(null);
   const [balls, setBalls] = useState([]);
+  const [leaderboard, setLeaderboard] = useState([]);
   const [connectionState, setConnectionState] = useState('connecting');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -53,31 +54,37 @@ export function useMatchSocket(matchId = 'demo') {
           return;
         }
 
+        if (msg.type === 'leaderboard' && Array.isArray(msg.leaderboard)) {
+          // Leaderboard updates never touch ball seq or feed rows
+          setLeaderboard(msg.leaderboard);
+          return;
+        }
+
         if (msg.type === 'match_reset') {
-          // Clear screen for the new loop while keeping lastSeqRef monotonic
           seenSeqsRef.current.clear();
           setBalls([]);
-          setMatch((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  loopNum: msg.loopNum ?? prev.loopNum + 1,
-                  currentInnings: 1,
-                  battingTeam: prev.teamHome,
-                  bowlingTeam: prev.teamAway,
-                  status: 'live',
-                  runs: 0,
-                  wickets: 0,
-                  overs: '0.0',
-                  legalBalls: 0,
-                  runRate: 0,
-                  target: null,
-                  resultText: null,
-                  batters: { striker: null, nonStriker: null },
-                  bowler: null,
-                }
-              : prev
-          );
+          setMatch((prev) => {
+            if (!prev) return prev;
+            const nextLoop = msg.loopNum ?? prev.loopNum + 1;
+            return {
+              ...prev,
+              loopNum: nextLoop,
+              currentInnings: 1,
+              battingTeam: prev.teamHome,
+              bowlingTeam: prev.teamAway,
+              status: 'live',
+              runs: 0,
+              wickets: 0,
+              overs: '0.0',
+              legalBalls: 0,
+              runRate: 0,
+              target: null,
+              resultText: null,
+              nextOver: { loopNum: nextLoop, innings: 1, over: 1 },
+              batters: { striker: null, nonStriker: null },
+              bowler: null,
+            };
+          });
           return;
         }
 
@@ -119,6 +126,7 @@ export function useMatchSocket(matchId = 'demo') {
                 resultText:
                   sb.resultText !== undefined ? sb.resultText : prev?.resultText ?? null,
                 lastSeq: seq,
+                nextOver: sb.nextOver || prev?.nextOver || null,
                 batters: sb.batters || prev?.batters || { striker: null, nonStriker: null },
                 bowler: sb.bowler !== undefined ? sb.bowler : prev?.bowler ?? null,
               };
@@ -160,13 +168,15 @@ export function useMatchSocket(matchId = 'demo') {
         }
 
         const recentSince = Math.max(0, (found.lastSeq || 0) - 60);
-        const ballsRes = await fetch(
-          `/api/matches/${encodeURIComponent(matchId)}/balls?since=${recentSince}`
-        );
+        const [ballsRes, lbRes] = await Promise.all([
+          fetch(`/api/matches/${encodeURIComponent(matchId)}/balls?since=${recentSince}`),
+          fetch(`/api/matches/${encodeURIComponent(matchId)}/leaderboard`),
+        ]);
         if (!ballsRes.ok) {
           throw new Error(`Failed to load recent balls (${ballsRes.status})`);
         }
         const ballsJson = await ballsRes.json();
+        const lbJson = lbRes.ok ? await lbRes.json() : { leaderboard: [] };
         if (cancelled) return;
 
         const recentBalls = ballsJson.balls || [];
@@ -180,6 +190,7 @@ export function useMatchSocket(matchId = 'demo') {
 
         setMatch(found);
         setBalls([...recentBalls].reverse().slice(0, MAX_FEED_ROWS));
+        setLeaderboard(lbJson.leaderboard || []);
         setLoading(false);
 
         connectWebSocket();
@@ -209,6 +220,7 @@ export function useMatchSocket(matchId = 'demo') {
   return {
     match,
     balls,
+    leaderboard,
     connectionState,
     loading,
     error,

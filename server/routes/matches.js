@@ -1,6 +1,6 @@
 const express = require('express');
 const { query } = require('../db');
-const { formatOvers, calculateRunRate, computeInningsStats } = require('../score');
+const { formatOvers, calculateRunRate, computeInningsStats, getNextPredictableTarget } = require('../score');
 const { TEAMS } = require('../data/demoMatch');
 const { formatBallRow } = require('../simulator');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
@@ -25,6 +25,8 @@ router.get('/', async (req, res, next) => {
 
         const battingLineup = TEAMS[m.batting_team]?.players || [];
         const stats = computeInningsStats(ballRows, battingLineup);
+        const latestBall = ballRows.length > 0 ? ballRows[ballRows.length - 1] : null;
+        const nextOver = getNextPredictableTarget(m, latestBall);
 
         return {
           id: m.id,
@@ -46,6 +48,7 @@ router.get('/', async (req, res, next) => {
           target: m.target,
           lastSeq: m.last_seq,
           resultText: m.result_text,
+          nextOver,
           batters: {
             striker: stats.striker,
             nonStriker: stats.nonStriker,

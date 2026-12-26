@@ -1,6 +1,6 @@
 const { WebSocketServer, WebSocket } = require('ws');
 const { query } = require('./db');
-const { formatOvers, calculateRunRate } = require('./score');
+const { formatOvers, calculateRunRate, getNextPredictableTarget } = require('./score');
 const { formatBallRow } = require('./simulator');
 
 const CLOSE_CODES = {
@@ -27,6 +27,7 @@ function buildScoreboard(ball, match = null, extraStats = null) {
       bowlingTeam: match.bowling_team,
       resultText: match.result_text,
       lastSeq: match.last_seq,
+      nextOver: getNextPredictableTarget(match, ball),
       batters: extraStats?.batters || null,
       bowler: extraStats?.bowler || null,
     };

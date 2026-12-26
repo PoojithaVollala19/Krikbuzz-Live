@@ -4,10 +4,20 @@ import { useMatchSocket } from './hooks/useMatchSocket';
 import AuthBar from './components/AuthBar';
 import Scoreboard from './components/Scoreboard';
 import BallFeed from './components/BallFeed';
+import PredictPanel from './components/PredictPanel';
+import LeaderboardPanel from './components/LeaderboardPanel';
+
+const TABS = [
+  { id: 'feed', label: 'Live Feed' },
+  { id: 'predict', label: 'Predict' },
+  { id: 'leaderboard', label: 'Leaderboard' },
+];
 
 export default function App() {
   const [auth, setAuth] = useState(() => getStoredAuth());
-  const { match, balls, connectionState, loading, error, retry } = useMatchSocket('demo');
+  const [activeTab, setActiveTab] = useState('feed');
+  const { match, balls, leaderboard, connectionState, loading, error, retry } =
+    useMatchSocket('demo');
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -56,7 +66,44 @@ export default function App() {
               balls={balls}
               connectionState={connectionState}
             />
-            <BallFeed balls={balls} />
+
+            <div className="tabs-bar" role="tablist" aria-label="Match sections">
+              {TABS.map((tab) => (
+                <button
+                  key={tab.id}
+                  id={`tab-${tab.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === tab.id}
+                  aria-controls={`panel-${tab.id}`}
+                  className={`tab-btn${activeTab === tab.id ? ' tab-btn--active' : ''}`}
+                  onClick={() => setActiveTab(tab.id)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div
+              id={`panel-${activeTab}`}
+              role="tabpanel"
+              aria-labelledby={`tab-${activeTab}`}
+            >
+              {activeTab === 'feed' && <BallFeed balls={balls} />}
+              {activeTab === 'predict' && (
+                <PredictPanel
+                  match={match}
+                  user={auth.user}
+                  leaderboard={leaderboard}
+                />
+              )}
+              {activeTab === 'leaderboard' && (
+                <LeaderboardPanel
+                  leaderboard={leaderboard}
+                  currentUser={auth.user}
+                />
+              )}
+            </div>
           </>
         )}
       </main>
