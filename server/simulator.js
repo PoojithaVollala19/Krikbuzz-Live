@@ -1,9 +1,14 @@
-const { withTransaction } = require('./db');
+const { withTransaction, createDedicatedClient } = require('./db');
 const { formatOvers, computeInningsStats } = require('./score');
 const { TEAMS, generateDemoMatch } = require('./data/demoMatch');
 
 const MAX_RETAINED_LOOPS = 100;
+const SIMULATOR_LOCK_KEY = 918273645;
 const planCache = new Map();
+
+function resetPlanCache() {
+  planCache.clear();
+}
 
 function getMatchPlan(loopNum, oversLimit) {
   const key = `${loopNum}:${oversLimit}`;
@@ -268,6 +273,7 @@ function createSimulator({
 } = {}) {
   let running = false;
   let isTickRunning = false;
+  let activeTickPromise = null;
   let timer = null;
   let nextScheduledAt = 0;
   let lastTickStartedAt = null;
@@ -308,26 +314,31 @@ function createSimulator({
     }
 
     isTickRunning = true;
-    try {
-      const result = await stepFn(matchId);
-      if (result && result.ball) {
-        if (typeof onBallSaved === 'function') {
-          try {
-            onBallSaved(result);
-          } catch (err) {
-            logger.error(`[simulator] onBallSaved callback error: ${err.message}`);
+    activeTickPromise = (async () => {
+      try {
+        const result = await stepFn(matchId);
+        if (result && result.ball) {
+          if (typeof onBallSaved === 'function') {
+            try {
+              onBallSaved(result);
+            } catch (err) {
+              logger.error(`[simulator] onBallSaved callback error: ${err.message}`);
+            }
           }
+          const b = result.ball;
+          logger.log(
+            `[simulator] loop=${b.loopNum} seq=${b.seq} inn=${b.innings} ${b.over}.${b.legalBallInOver} ${b.batsman} ${b.totalRuns}r${b.isWicket ? ' W' : ''} (${b.scoreRuns}/${b.scoreWickets})`
+          );
         }
-        const b = result.ball;
-        logger.log(
-          `[simulator] loop=${b.loopNum} seq=${b.seq} inn=${b.innings} ${b.over}.${b.legalBallInOver} ${b.batsman} ${b.totalRuns}r${b.isWicket ? ' W' : ''} (${b.scoreRuns}/${b.scoreWickets})`
-        );
+      } catch (err) {
+        logger.error(`[simulator] DB/step failed (will retry same ball): ${err.message}`);
+      } finally {
+        isTickRunning = false;
+        activeTickPromise = null;
       }
-    } catch (err) {
-      logger.error(`[simulator] DB/step failed (will retry same ball): ${err.message}`);
-    } finally {
-      isTickRunning = false;
-    }
+    })();
+
+    await activeTickPromise;
   }
 
   function start() {
@@ -349,18 +360,222 @@ function createSimulator({
     }
   }
 
+  async function waitForIdle() {
+    if (activeTickPromise) {
+      await activeTickPromise;
+    }
+  }
+
   return {
     start,
     stop,
+    waitForIdle,
     isRunning: () => running,
     isTickActive: () => isTickRunning,
   };
 }
 
+/**
+ * Ensures only one server instance runs the simulator at a time using a
+ * Postgres session-level advisory lock on one dedicated connection.
+ */
+function createSimulatorLeader({
+  matchId = 'demo',
+  lockKey = SIMULATOR_LOCK_KEY,
+  retryIntervalMs = 5000,
+  heartbeatIntervalMs = 20000,
+  createClientFn = createDedicatedClient,
+  simulator,
+  logger = console,
+}) {
+  let stopped = false;
+  let client = null;
+  let hasLock = false;
+  let retryTimer = null;
+  let heartbeatTimer = null;
+  let checking = false;
+  let waitingLogged = false;
+
+  function clearTimers() {
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  }
+
+  function destroyClient(targetClient) {
+    if (!targetClient) return;
+    try {
+      targetClient.removeAllListeners();
+      if (typeof targetClient.end === 'function') {
+        targetClient.end().catch(() => {});
+      }
+    } catch (_) {}
+  }
+
+  function scheduleRetry() {
+    if (stopped || retryTimer) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      attemptAcquire();
+    }, retryIntervalMs);
+    if (typeof retryTimer.unref === 'function') {
+      retryTimer.unref();
+    }
+  }
+
+  function handleDisconnect(reason) {
+    if (stopped) return;
+    if (hasLock) {
+      logger.warn(`[simulator-lock] Lock connection lost (${reason}); stopping simulator`);
+      hasLock = false;
+      simulator.stop();
+    }
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+    const dead = client;
+    client = null;
+    destroyClient(dead);
+    scheduleRetry();
+  }
+
+  function startHeartbeat(activeClient) {
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    heartbeatTimer = setInterval(async () => {
+      if (stopped || !hasLock || client !== activeClient) return;
+      try {
+        await activeClient.query('SELECT 1');
+      } catch (err) {
+        handleDisconnect(err.message);
+      }
+    }, heartbeatIntervalMs);
+    if (typeof heartbeatTimer.unref === 'function') {
+      heartbeatTimer.unref();
+    }
+  }
+
+  async function attemptAcquire() {
+    if (stopped || checking || hasLock) return;
+    checking = true;
+
+    try {
+      if (!client) {
+        const nextClient = createClientFn();
+        nextClient.on('error', (err) => {
+          if (client === nextClient) handleDisconnect(err.message);
+        });
+        nextClient.on('end', () => {
+          if (client === nextClient) handleDisconnect('connection ended');
+        });
+        await nextClient.connect();
+        if (stopped) {
+          destroyClient(nextClient);
+          return;
+        }
+        client = nextClient;
+      }
+
+      const { rows } = await client.query(
+        'SELECT pg_try_advisory_lock($1) AS acquired',
+        [lockKey]
+      );
+      if (stopped) return;
+
+      if (rows[0]?.acquired) {
+        // Reload match position and seq from DB before marking lock active
+        const { rows: matchRows } = await client.query(
+          'SELECT id, loop_num, last_seq, status, current_innings, runs, wickets, legal_balls FROM matches WHERE id = $1',
+          [matchId]
+        );
+        resetPlanCache();
+
+        if (!stopped && matchRows.length > 0) {
+          const m = matchRows[0];
+          hasLock = true;
+          waitingLogged = false;
+          logger.log(
+            `[simulator-lock] Acquired lock; reloaded match=${m.id} loop=${m.loop_num} seq=${m.last_seq} status=${m.status}`
+          );
+          simulator.start();
+          startHeartbeat(client);
+        } else {
+          try {
+            await client.query('SELECT pg_advisory_unlock($1)', [lockKey]);
+          } catch (_) {}
+          if (!stopped) {
+            logger.warn(`[simulator-lock] Acquired lock but match="${matchId}" not found; retrying`);
+            scheduleRetry();
+          }
+        }
+      } else {
+        if (!waitingLogged) {
+          logger.log('[simulator-lock] Lock held by another server; retrying every 5s');
+          waitingLogged = true;
+        }
+        scheduleRetry();
+      }
+    } catch (err) {
+      if (!stopped) {
+        logger.warn(`[simulator-lock] Lock attempt failed (${err.message}); retrying in ${retryIntervalMs}ms`);
+        const broken = client;
+        client = null;
+        destroyClient(broken);
+        scheduleRetry();
+      }
+    } finally {
+      checking = false;
+    }
+  }
+
+  function start() {
+    if (stopped) return;
+    attemptAcquire();
+  }
+
+  async function stop() {
+    stopped = true;
+    clearTimers();
+    simulator.stop();
+    await simulator.waitForIdle();
+
+    const activeClient = client;
+    client = null;
+    const held = hasLock;
+    hasLock = false;
+
+    if (activeClient) {
+      try {
+        activeClient.removeAllListeners();
+        if (held) {
+          await activeClient.query('SELECT pg_advisory_unlock($1)', [lockKey]);
+        }
+        await activeClient.end();
+      } catch (_) {
+        // Ignore cleanup errors during shutdown
+      }
+    }
+  }
+
+  return {
+    start,
+    stop,
+    isLockHolder: () => hasLock,
+  };
+}
+
 module.exports = {
   MAX_RETAINED_LOOPS,
+  SIMULATOR_LOCK_KEY,
+  resetPlanCache,
   formatBallRow,
   pruneOldBalls,
   stepMatch,
   createSimulator,
+  createSimulatorLeader,
 };

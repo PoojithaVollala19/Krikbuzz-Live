@@ -1,4 +1,4 @@
-const { Pool } = require('pg');
+const { Pool, Client } = require('pg');
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -6,17 +6,21 @@ if (!connectionString) {
   console.warn('[db] DATABASE_URL is not set. Database queries will fail until .env is configured.');
 }
 
-const isLocalhost =
-  connectionString &&
-  (connectionString.includes('localhost') || connectionString.includes('127.0.0.1'));
+function resolveSslOption(connStr) {
+  const isLocalhost =
+    connStr &&
+    (connStr.includes('localhost') || connStr.includes('127.0.0.1'));
 
-const useSsl =
-  process.env.PGSSL === 'true' ||
-  (Boolean(connectionString) && !isLocalhost && process.env.PGSSL !== 'false');
+  const useSsl =
+    process.env.PGSSL === 'true' ||
+    (Boolean(connStr) && !isLocalhost && process.env.PGSSL !== 'false');
+
+  return useSsl ? { rejectUnauthorized: false } : false;
+}
 
 const pool = new Pool({
   connectionString,
-  ssl: useSsl ? { rejectUnauthorized: false } : false,
+  ssl: resolveSslOption(connectionString),
   min: 1,
   max: 10,
   idleTimeoutMillis: 30000,
@@ -26,6 +30,16 @@ const pool = new Pool({
 pool.on('error', (err) => {
   console.error('[db] Unexpected pool error:', err.message);
 });
+
+function createDedicatedClient() {
+  return new Client({
+    connectionString,
+    ssl: resolveSslOption(connectionString),
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10000,
+    connectionTimeoutMillis: 10000,
+  });
+}
 
 async function query(text, params = []) {
   return pool.query(text, params);
@@ -53,6 +67,7 @@ async function checkConnection() {
 
 module.exports = {
   pool,
+  createDedicatedClient,
   query,
   withTransaction,
   checkConnection,
