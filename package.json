@@ -1,0 +1,16 @@
+{
+  "name": "krikbuzz-live",
+  "version": "1.0.0",
+  "description": "Krikbuzz Live - Real-time cricket match centre",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "db:init": "node server/initDb.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "pg": "^8.13.3"
+  }
+}
