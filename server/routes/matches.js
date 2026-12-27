@@ -1,6 +1,12 @@
 const express = require('express');
 const { query } = require('../db');
-const { formatOvers, calculateRunRate, computeInningsStats, getNextPredictableTarget } = require('../score');
+const {
+  formatOvers,
+  calculateRunRate,
+  computeInningsStats,
+  getNextPredictableTarget,
+  buildFullScorecard,
+} = require('../score');
 const { TEAMS } = require('../data/demoMatch');
 const { formatBallRow } = require('../simulator');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
@@ -100,6 +106,73 @@ router.get('/:id/balls', async (req, res, next) => {
     res.json({ balls: ballRows.map(formatBallRow) });
   } catch (err) {
     next(err);
+  }
+});
+
+// GET /api/matches/:id/scorecard?loop=<n>
+router.get('/:id/scorecard', async (req, res, next) => {
+  try {
+    const matchId = req.params.id;
+    const { rows: matchRows } = await query(
+      'SELECT * FROM matches WHERE id = $1',
+      [matchId]
+    );
+    if (matchRows.length === 0) {
+      return res.status(404).json({ error: 'Match not found' });
+    }
+    const match = matchRows[0];
+
+    let loopNum = match.loop_num;
+    if (req.query.loop !== undefined) {
+      const raw = String(req.query.loop).trim();
+      if (!/^\d+$/.test(raw)) {
+        return res.status(400).json({ error: 'Invalid loop parameter' });
+      }
+      loopNum = Number(raw);
+      if (!Number.isSafeInteger(loopNum) || loopNum < 1) {
+        return res.status(400).json({ error: 'Invalid loop parameter' });
+      }
+    }
+
+    const [{ rows: loopBalls }, { rows: predRows }] = await Promise.all([
+      query(
+        `SELECT * FROM balls
+         WHERE match_id = $1 AND loop_num = $2
+         ORDER BY seq ASC`,
+        [matchId, loopNum]
+      ),
+      query(
+        `SELECT u.id AS user_id,
+                u.name,
+                COALESCE(SUM(p.points), 0)::int AS points,
+                COUNT(*) FILTER (WHERE p.points = 10)::int AS correct,
+                COUNT(p.id)::int AS total
+         FROM predictions p
+         JOIN users u ON u.id = p.user_id
+         WHERE p.match_id = $1 AND p.loop_num = $2
+         GROUP BY u.id, u.name
+         ORDER BY points DESC, correct DESC, total ASC, u.id ASC
+         LIMIT 3`,
+        [matchId, loopNum]
+      ),
+    ]);
+
+    const scorecard = buildFullScorecard(match, loopNum, loopBalls);
+    const topPredictors = predRows.map((r, idx) => ({
+      rank: idx + 1,
+      userId: r.user_id,
+      name: r.name,
+      points: r.points,
+      correct: r.correct,
+      total: r.total,
+    }));
+
+    return res.json({
+      ...scorecard,
+      topPredictors,
+    });
+  } catch (err) {
+    return next(err);
   }
 });
 
