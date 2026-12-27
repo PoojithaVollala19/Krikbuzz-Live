@@ -7,6 +7,7 @@ const { pool, checkConnection } = require('./db');
 const authRouter = require('./routes/auth');
 const matchesRouter = require('./routes/matches');
 const predictionsRouter = require('./routes/predictions');
+const { createChatRouter } = require('./routes/chat');
 const { scorePendingPredictions, getLeaderboard } = require('./predictions');
 const { createSimulator, createSimulatorLeader } = require('./simulator');
 const { createWsHub } = require('./ws');
@@ -32,6 +33,7 @@ app.get('/api/health', async (req, res) => {
 app.use('/api/auth', authRouter);
 app.use('/api/matches', matchesRouter);
 app.use('/api/matches', predictionsRouter);
+app.use('/api/matches', createChatRouter());
 
 // Unknown /api routes always return JSON 404 (never HTML)
 app.use('/api', (req, res) => {
@@ -80,6 +82,7 @@ async function startServer() {
 
   const server = http.createServer(app);
   const wsHub = createWsHub({ server });
+  app.locals.wsHub = wsHub;
 
   function schedulePredictionScoring(result) {
     if (!result || !result.ball || !result.match) return;

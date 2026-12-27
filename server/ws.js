@@ -65,6 +65,7 @@ function createWsHub({
 }) {
   const wss = new WebSocketServer({ noServer: true });
   const rooms = new Map(); // matchId -> Set<client>
+  const verifiedMatches = new Map(); // matchId -> expiresAtMs (avoids DB thundering herd on reconnect)
 
   function removeClient(client) {
     const room = rooms.get(client.matchId);
@@ -162,15 +163,19 @@ function createWsHub({
 
     let client = null;
     try {
-      const { rows: matchRows } = await queryFn(
-        'SELECT id FROM matches WHERE id = $1',
-        [matchId]
-      );
-      if (matchRows.length === 0) {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.close(CLOSE_CODES.MATCH_NOT_FOUND, 'Match not found');
+      const cachedUntil = verifiedMatches.get(matchId) || 0;
+      if (Date.now() > cachedUntil) {
+        const { rows: matchRows } = await queryFn(
+          'SELECT id FROM matches WHERE id = $1',
+          [matchId]
+        );
+        if (matchRows.length === 0) {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.close(CLOSE_CODES.MATCH_NOT_FOUND, 'Match not found');
+          }
+          return;
         }
-        return;
+        verifiedMatches.set(matchId, Date.now() + 30_000);
       }
 
       if (ws.readyState !== WebSocket.OPEN) return;
@@ -319,6 +324,7 @@ function createWsHub({
       }
     }
     rooms.clear();
+    verifiedMatches.clear();
     wss.close();
   }
 

@@ -6,18 +6,30 @@ import Scoreboard from './components/Scoreboard';
 import BallFeed from './components/BallFeed';
 import PredictPanel from './components/PredictPanel';
 import LeaderboardPanel from './components/LeaderboardPanel';
+import ChatPanel from './components/ChatPanel';
 
 const TABS = [
   { id: 'feed', label: 'Live Feed' },
   { id: 'predict', label: 'Predict' },
   { id: 'leaderboard', label: 'Leaderboard' },
+  { id: 'chat', label: 'Chat' },
 ];
 
 export default function App() {
   const [auth, setAuth] = useState(() => getStoredAuth());
   const [activeTab, setActiveTab] = useState('feed');
-  const { match, balls, leaderboard, connectionState, loading, error, retry } =
-    useMatchSocket('demo');
+  const {
+    match,
+    balls,
+    leaderboard,
+    chatMessages,
+    chatError,
+    reloadChat,
+    connectionState,
+    loading,
+    error,
+    retry,
+  } = useMatchSocket('demo');
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -101,6 +113,16 @@ export default function App() {
                 <LeaderboardPanel
                   leaderboard={leaderboard}
                   currentUser={auth.user}
+                />
+              )}
+              {activeTab === 'chat' && (
+                <ChatPanel
+                  matchId={match.id}
+                  messages={chatMessages}
+                  chatError={chatError}
+                  onReloadChat={reloadChat}
+                  user={auth.user}
+                  loadingMatch={loading}
                 />
               )}
             </div>

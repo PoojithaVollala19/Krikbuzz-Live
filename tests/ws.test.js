@@ -169,18 +169,23 @@ describe('WebSocket hub (/ws)', () => {
   });
 
   it('fans out each ball to 100 clients within 1 second and isolates bad sockets', async () => {
-    const clients = [];
-    for (let i = 0; i < 100; i += 1) {
-      clients.push(await connectWs(`${wsBaseUrl}?matchId=${TEST_MATCH_ID}`));
-    }
-
-    // Force one client's underlying send to throw to prove bad-socket isolation
-    const sabotaged = clients[0];
-    sabotaged.ws.send = () => {
-      throw new Error('Broken socket');
-    };
+    const clients = await Promise.all(
+      Array.from({ length: 100 }, () => connectWs(`${wsBaseUrl}?matchId=${TEST_MATCH_ID}`))
+    );
 
     try {
+      const joinDeadline = Date.now() + 5000;
+      while (wsHub.getClientCount(TEST_MATCH_ID) < 100 && Date.now() < joinDeadline) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      assert.equal(wsHub.getClientCount(TEST_MATCH_ID), 100);
+
+      // Force one client's underlying send to throw to prove bad-socket isolation
+      const sabotaged = clients[0];
+      sabotaged.ws.send = () => {
+        throw new Error('Broken socket');
+      };
+
       const nextStep = await stepMatch(TEST_MATCH_ID);
       const sentAt = Date.now();
       wsHub.broadcastBall(nextStep);

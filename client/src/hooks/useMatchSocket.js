@@ -7,6 +7,8 @@ export function useMatchSocket(matchId = 'demo') {
   const [match, setMatch] = useState(null);
   const [balls, setBalls] = useState([]);
   const [leaderboard, setLeaderboard] = useState([]);
+  const [chatMessages, setChatMessages] = useState([]);
+  const [chatError, setChatError] = useState(null);
   const [connectionState, setConnectionState] = useState('connecting');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -57,6 +59,26 @@ export function useMatchSocket(matchId = 'demo') {
         if (msg.type === 'leaderboard' && Array.isArray(msg.leaderboard)) {
           // Leaderboard updates never touch ball seq or feed rows
           setLeaderboard(msg.leaderboard);
+          return;
+        }
+
+        if (msg.type === 'chat' && msg.id !== undefined) {
+          // Chat messages never touch ball seq or feed rows
+          setChatMessages((prev) => {
+            if (prev.some((m) => m.id === msg.id)) return prev;
+            const next = [
+              ...prev,
+              {
+                id: msg.id,
+                matchId: msg.matchId,
+                userId: msg.userId,
+                name: msg.name,
+                text: msg.text,
+                createdAt: msg.createdAt,
+              },
+            ];
+            return next.length > 100 ? next.slice(next.length - 100) : next;
+          });
           return;
         }
 
@@ -168,15 +190,24 @@ export function useMatchSocket(matchId = 'demo') {
         }
 
         const recentSince = Math.max(0, (found.lastSeq || 0) - 60);
-        const [ballsRes, lbRes] = await Promise.all([
+        const [ballsRes, lbRes, chatRes] = await Promise.all([
           fetch(`/api/matches/${encodeURIComponent(matchId)}/balls?since=${recentSince}`),
           fetch(`/api/matches/${encodeURIComponent(matchId)}/leaderboard`),
+          fetch(`/api/matches/${encodeURIComponent(matchId)}/chat`),
         ]);
         if (!ballsRes.ok) {
           throw new Error(`Failed to load recent balls (${ballsRes.status})`);
         }
         const ballsJson = await ballsRes.json();
         const lbJson = lbRes.ok ? await lbRes.json() : { leaderboard: [] };
+        let initialChat = [];
+        let initialChatErr = null;
+        if (chatRes.ok) {
+          const chatJson = await chatRes.json();
+          initialChat = chatJson.messages || [];
+        } else {
+          initialChatErr = `Could not load chat (${chatRes.status})`;
+        }
         if (cancelled) return;
 
         const recentBalls = ballsJson.balls || [];
@@ -191,6 +222,8 @@ export function useMatchSocket(matchId = 'demo') {
         setMatch(found);
         setBalls([...recentBalls].reverse().slice(0, MAX_FEED_ROWS));
         setLeaderboard(lbJson.leaderboard || []);
+        setChatMessages(initialChat);
+        setChatError(initialChatErr);
         setLoading(false);
 
         connectWebSocket();
@@ -217,10 +250,27 @@ export function useMatchSocket(matchId = 'demo') {
     };
   }, [matchId, reloadNonce]);
 
+  const reloadChat = useCallback(async () => {
+    setChatError(null);
+    try {
+      const res = await fetch(`/api/matches/${encodeURIComponent(matchId)}/chat`);
+      if (!res.ok) {
+        throw new Error(`Could not load chat (${res.status})`);
+      }
+      const json = await res.json();
+      setChatMessages(json.messages || []);
+    } catch (err) {
+      setChatError(err.message || 'Could not load chat');
+    }
+  }, [matchId]);
+
   return {
     match,
     balls,
     leaderboard,
+    chatMessages,
+    chatError,
+    reloadChat,
     connectionState,
     loading,
     error,
