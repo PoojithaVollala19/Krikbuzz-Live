@@ -9,6 +9,7 @@ const {
 } = require('../score');
 const { TEAMS } = require('../data/demoMatch');
 const { formatBallRow } = require('../simulator');
+const { formatSummaryRow } = require('../summaries');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
 
 const router = express.Router();
@@ -176,6 +177,48 @@ router.get('/:id/scorecard', async (req, res, next) => {
   }
 });
 
+// GET /api/matches/:id/summaries?loop=<n>
+router.get('/:id/summaries', async (req, res, next) => {
+  try {
+    const matchId = req.params.id;
+    const { rows: matchRows } = await query(
+      'SELECT * FROM matches WHERE id = $1',
+      [matchId]
+    );
+    if (matchRows.length === 0) {
+      return res.status(404).json({ error: 'Match not found' });
+    }
+    const match = matchRows[0];
+
+    let loopNum = match.loop_num;
+    if (req.query.loop !== undefined) {
+      const raw = String(req.query.loop).trim();
+      if (!/^\d+$/.test(raw)) {
+        return res.status(400).json({ error: 'Invalid loop parameter' });
+      }
+      loopNum = Number(raw);
+      if (!Number.isSafeInteger(loopNum) || loopNum < 1) {
+        return res.status(400).json({ error: 'Invalid loop parameter' });
+      }
+    }
+
+    const { rows } = await query(
+      `SELECT * FROM match_summaries
+       WHERE match_id = $1 AND loop_num = $2
+       ORDER BY innings ASC`,
+      [matchId, loopNum]
+    );
+
+    return res.json({
+      matchId,
+      loopNum,
+      summaries: rows.map((row) => formatSummaryRow(row, match)),
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 // POST /api/matches/:id/simulate (admin only)
 router.post('/:id/simulate', requireAuth, requireAdmin, async (req, res, next) => {
   try {
@@ -193,7 +236,7 @@ router.post('/:id/simulate', requireAuth, requireAdmin, async (req, res, next) =
       return res.status(503).json({ error: 'This server does not hold the simulator lock' });
     }
 
-    const result = await simControl.triggerStep(matchId);
+    const result = await simControl.triggerStep(matchId, { isAdmin: true });
     return res.json({
       status: 'ok',
       ball: result.ball,

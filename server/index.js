@@ -11,6 +11,7 @@ const { createChatRouter } = require('./routes/chat');
 const { createAskRouter } = require('./routes/ask');
 const { scorePendingPredictions, getLeaderboard } = require('./predictions');
 const { createCommentaryQueue } = require('./commentary');
+const { createInningsSummaryQueue } = require('./summaries');
 const { generateSingleCommentary } = require('./llm');
 const { createSimulator, createSimulatorLeader } = require('./simulator');
 const { createWsHub } = require('./ws');
@@ -131,6 +132,8 @@ async function startServer() {
     },
   });
 
+  const summaryQueue = createInningsSummaryQueue();
+
   const simulator = createSimulator({
     matchId: 'demo',
     onBallSaved: (result) => {
@@ -143,6 +146,18 @@ async function startServer() {
           ball: result.ball,
         });
       }
+      if (
+        result.match &&
+        result.ball &&
+        (result.match.status === 'innings_break' ||
+          result.match.status === 'completed')
+      ) {
+        summaryQueue.enqueue({
+          matchId: result.ball.matchId,
+          loopNum: result.match.loop_num,
+          innings: result.ball.innings,
+        });
+      }
     },
   });
 
@@ -153,7 +168,7 @@ async function startServer() {
 
   app.locals.simulatorControl = {
     isLockHolder: () => Boolean(leader?.isLockHolder()),
-    triggerStep: (id) => simulator.triggerStep(id),
+    triggerStep: (id, opts) => simulator.triggerStep(id, opts),
   };
 
   await new Promise((resolve) => {

@@ -178,6 +178,7 @@ export function InningsScorecardList({ innings, sortable = false }) {
 
 export default function ScorecardPanel({ match }) {
   const [scorecard, setScorecard] = useState(null);
+  const [summaries, setSummaries] = useState([]);
   const [selectedInnings, setSelectedInnings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -185,11 +186,17 @@ export default function ScorecardPanel({ match }) {
   const loadScorecard = useCallback(async () => {
     setError('');
     try {
-      const data = await apiFetch(
-        `/api/matches/${encodeURIComponent(match.id)}/scorecard?loop=${match.loopNum}`,
-        { token: null }
-      );
-      setScorecard(data);
+      const encodedId = encodeURIComponent(match.id);
+      const [scData, sumData] = await Promise.all([
+        apiFetch(`/api/matches/${encodedId}/scorecard?loop=${match.loopNum}`, {
+          token: null,
+        }),
+        apiFetch(`/api/matches/${encodedId}/summaries?loop=${match.loopNum}`, {
+          token: null,
+        }).catch(() => ({ summaries: [] })),
+      ]);
+      setScorecard(scData);
+      setSummaries(Array.isArray(sumData?.summaries) ? sumData.summaries : []);
     } catch (err) {
       setError(err.message || 'Could not load scorecard.');
     } finally {
@@ -201,6 +208,15 @@ export default function ScorecardPanel({ match }) {
     loadScorecard();
   }, [loadScorecard, match.lastSeq]);
 
+  // Poll briefly after an innings ends so background AI summary renders automatically
+  useEffect(() => {
+    if (match.status !== 'innings_break' && match.status !== 'completed') return;
+    const t = setTimeout(() => {
+      loadScorecard();
+    }, 1400);
+    return () => clearTimeout(t);
+  }, [match.status, match.loopNum, loadScorecard]);
+
   const availableInnings = scorecard?.innings || [];
   const activeInningsNum =
     selectedInnings && availableInnings.some((i) => i.innings === selectedInnings)
@@ -209,6 +225,8 @@ export default function ScorecardPanel({ match }) {
   const visibleInnings = activeInningsNum
     ? availableInnings.filter((i) => i.innings === activeInningsNum)
     : [];
+  const activeSummary =
+    summaries.find((s) => s.innings === activeInningsNum) || null;
 
   return (
     <section className="sb-card scorecard-panel" aria-labelledby="scorecard-heading">
@@ -258,6 +276,29 @@ export default function ScorecardPanel({ match }) {
                 </button>
               ))}
             </div>
+          )}
+
+          {activeSummary && (
+            <section
+              className="summary-recap-card"
+              aria-label={`Innings ${activeSummary.innings} AI summary`}
+            >
+              <div className="summary-recap-card__head">
+                <span className="eyebrow">
+                  AI Innings {activeSummary.innings} Summary
+                </span>
+                <span className="panel-meta">
+                  {activeSummary.totalRuns}/{activeSummary.totalWickets} (
+                  {activeSummary.totalOvers} ov)
+                </span>
+              </div>
+              <p className="summary-recap-card__text">{activeSummary.summaryText}</p>
+              <ul className="summary-highlights-list">
+                {(activeSummary.highlights || []).map((hl, idx) => (
+                  <li key={idx}>{hl}</li>
+                ))}
+              </ul>
+            </section>
           )}
 
           <InningsScorecardList innings={visibleInnings} sortable />

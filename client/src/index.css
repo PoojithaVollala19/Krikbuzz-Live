@@ -2688,3 +2688,99 @@ button:disabled {
     border: 1px solid CanvasText;
   }
 }
+
+/* =========================================================
+   INNINGS AI SUMMARY & VOICE ASK MIC CONTROLS
+========================================================= */
+.summary-recap-grid {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.summary-recap-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 0.85rem 1rem;
+  margin-bottom: 0.85rem;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.summary-recap-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.summary-recap-card__text {
+  margin: 0;
+  font-weight: 600;
+  font-size: 0.94rem;
+}
+
+.summary-highlights-list {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.summary-highlights-list li::marker {
+  color: var(--orange);
+}
+
+.ask-composer-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.listening-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--orange);
+}
+
+.listening-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--orange);
+  animation: pulseDot 1s ease-in-out infinite;
+}
+
+.mic-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-width: 44px;
+  min-height: 40px;
+  padding: 0.5rem 0.78rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  font-weight: 700;
+  font-size: 0.86rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.mic-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.mic-btn.is-listening {
+  background: var(--six-bg);
+  color: var(--orange);
+  border-color: var(--orange);
+}

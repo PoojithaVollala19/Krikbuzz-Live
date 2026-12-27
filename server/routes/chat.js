@@ -78,13 +78,14 @@ function createChatRouter({
 
         const matchId = req.params.id;
         const { rows: matchRows } = await query(
-          'SELECT id FROM matches WHERE id = $1',
+          'SELECT id, loop_num, last_seq FROM matches WHERE id = $1',
           [matchId]
         );
         if (matchRows.length === 0) {
           return res.status(404).json({ error: 'Match not found' });
         }
 
+        req.chatMatch = matchRows[0];
         req.chatText = text;
         return next();
       } catch (err) {
@@ -97,7 +98,11 @@ function createChatRouter({
         const matchId = req.params.id;
         const text = req.chatText;
 
-        const modResult = await moderateFn(text);
+        const modResult = await moderateFn(text, {
+          purpose: 'moderation',
+          loop: req.chatMatch?.loop_num ?? null,
+          seq: req.chatMatch?.last_seq ?? null,
+        });
         if (modResult.decision === 'BLOCK') {
           return res.status(422).json({
             error: 'Message blocked by moderation. Please keep chat respectful.',

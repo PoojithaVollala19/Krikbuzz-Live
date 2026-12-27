@@ -133,8 +133,19 @@ function resetCommentaryCache() {
 
 function getSavedDemoCommentary(loopNum, delivery) {
   const store = loadDemoCommentaryStore();
-  const key = makeCommentaryKey(loopNum, delivery.innings, delivery.over, delivery.ball);
-  const line = store[key];
+  const exactKey = makeCommentaryKey(
+    loopNum,
+    delivery.innings,
+    delivery.over,
+    delivery.ball
+  );
+  const canonicalKey = makeCommentaryKey(
+    1,
+    delivery.innings,
+    delivery.over,
+    delivery.ball
+  );
+  const line = store[exactKey] || store[canonicalKey];
   if (!line) return null;
   const check = validateCommentaryLine(line, delivery);
   return check.ok ? check.text : null;
@@ -160,7 +171,11 @@ function createCommentaryQueue({
     while (queue.length > 0) {
       const item = queue.shift();
       try {
-        const candidate = await generateFn(item.ball);
+        const candidate = await generateFn(item.ball, {
+          purpose: 'commentary',
+          loop: item.ball?.loopNum ?? item.loopNum ?? null,
+          seq: item.seq ?? item.ball?.seq ?? null,
+        });
         const check = validateCommentaryLine(candidate, item.ball);
         if (check.ok) {
           await updateDbFn(item.matchId, item.seq, check.text);
