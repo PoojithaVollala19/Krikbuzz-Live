@@ -62,6 +62,15 @@ export function useMatchSocket(matchId = 'demo') {
           return;
         }
 
+        if (msg.type === 'commentary' && Number.isInteger(Number(msg.seq)) && msg.text) {
+          // Async AI commentary upgrade for a previously sent ball (never modifies lastSeqRef)
+          const targetSeq = Number(msg.seq);
+          setBalls((prev) =>
+            prev.map((b) => (b.seq === targetSeq ? { ...b, commentary: msg.text } : b))
+          );
+          return;
+        }
+
         if (msg.type === 'chat' && msg.id !== undefined) {
           // Chat messages never touch ball seq or feed rows
           setChatMessages((prev) => {

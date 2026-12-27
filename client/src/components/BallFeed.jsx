@@ -95,6 +95,9 @@ export default function BallFeed({ balls }) {
                     {ball.bowler} to {ball.batsman}
                   </p>
                   <p className="ball-result">{outcome.detail}</p>
+                  {ball.commentary && (
+                    <p className="ball-commentary">{ball.commentary}</p>
+                  )}
                 </div>
 
                 <span className="ball-score-snap">

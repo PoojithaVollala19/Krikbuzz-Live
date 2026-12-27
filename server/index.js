@@ -3,12 +3,15 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const express = require('express');
-const { pool, checkConnection } = require('./db');
+const { query, pool, checkConnection } = require('./db');
 const authRouter = require('./routes/auth');
 const matchesRouter = require('./routes/matches');
 const predictionsRouter = require('./routes/predictions');
 const { createChatRouter } = require('./routes/chat');
+const { createAskRouter } = require('./routes/ask');
 const { scorePendingPredictions, getLeaderboard } = require('./predictions');
+const { createCommentaryQueue } = require('./commentary');
+const { generateSingleCommentary } = require('./llm');
 const { createSimulator, createSimulatorLeader } = require('./simulator');
 const { createWsHub } = require('./ws');
 
@@ -34,6 +37,7 @@ app.use('/api/auth', authRouter);
 app.use('/api/matches', matchesRouter);
 app.use('/api/matches', predictionsRouter);
 app.use('/api/matches', createChatRouter());
+app.use('/api/matches', createAskRouter());
 
 // Unknown /api routes always return JSON 404 (never HTML)
 app.use('/api', (req, res) => {
@@ -109,11 +113,36 @@ async function startServer() {
     });
   }
 
+  const commentaryQueue = createCommentaryQueue({
+    generateFn: generateSingleCommentary,
+    updateDbFn: async (matchId, seq, text) => {
+      await query(
+        'UPDATE balls SET commentary = $3 WHERE match_id = $1 AND seq = $2',
+        [matchId, seq, text]
+      );
+    },
+    broadcastFn: (matchId, seq, text) => {
+      wsHub.broadcastToMatch(matchId, {
+        type: 'commentary',
+        matchId,
+        seq,
+        text,
+      });
+    },
+  });
+
   const simulator = createSimulator({
     matchId: 'demo',
     onBallSaved: (result) => {
       wsHub.broadcastBall(result);
       schedulePredictionScoring(result);
+      if (result.needsAiCommentary && result.ball) {
+        commentaryQueue.enqueue({
+          matchId: result.ball.matchId,
+          seq: result.ball.seq,
+          ball: result.ball,
+        });
+      }
     },
   });
 

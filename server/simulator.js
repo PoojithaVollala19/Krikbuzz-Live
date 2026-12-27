@@ -1,6 +1,7 @@
 const { withTransaction, createDedicatedClient } = require('./db');
 const { formatOvers, computeInningsStats } = require('./score');
 const { TEAMS, generateDemoMatch } = require('./data/demoMatch');
+const { getSavedDemoCommentary, templateCommentary } = require('./commentary');
 
 const MAX_RETAINED_LOOPS = 100;
 const SIMULATOR_LOCK_KEY = 918273645;
@@ -162,6 +163,11 @@ async function insertDeliveryAndUpdateMatch(client, { match, plan, deliveryIndex
   const newBattingTeam = delivery.innings === 1 ? match.team_home : match.team_away;
   const newBowlingTeam = delivery.innings === 1 ? match.team_away : match.team_home;
 
+  const savedLine =
+    match.id === 'demo' ? getSavedDemoCommentary(match.loop_num, delivery) : null;
+  const commentaryText = savedLine || templateCommentary(delivery);
+  const needsAiCommentary = !savedLine;
+
   const { rows } = await client.query(
     `WITH inserted AS (
        INSERT INTO balls (
@@ -221,7 +227,7 @@ async function insertDeliveryAndUpdateMatch(client, { match, plan, deliveryIndex
       delivery.isWicket,
       delivery.wicketType,
       delivery.playerOut,
-      null, // commentary stays null for now
+      commentaryText,
       delivery.scoreRuns,
       delivery.scoreWickets,
       delivery.scoreLegalBalls,
@@ -247,6 +253,7 @@ async function insertDeliveryAndUpdateMatch(client, { match, plan, deliveryIndex
 
   return {
     rolledOver,
+    needsAiCommentary,
     ball: formatBallRow(rows[0].ball),
     match: rows[0].match,
     batters: {

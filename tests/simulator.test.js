@@ -62,7 +62,10 @@ describe('simulator, loop rollover, restart, pruning & matches API', () => {
     for (let i = 0; i < 60; i += 1) {
       const res = await stepMatch(TEST_MATCH_ID);
       assert.equal(res.ball.seq, lastSeq + 1, 'seq must increase by 1 every ball');
-      assert.equal(res.ball.commentary, null, 'commentary stays null in Step 2');
+      assert.ok(
+        typeof res.ball.commentary === 'string' && res.ball.commentary.length > 0,
+        'simulator saves commentary line with every ball'
+      );
       lastSeq = res.ball.seq;
 
       if (res.match.status === 'innings_break') sawInningsBreak = true;

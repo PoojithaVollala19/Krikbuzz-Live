@@ -7,12 +7,14 @@ import BallFeed from './components/BallFeed';
 import PredictPanel from './components/PredictPanel';
 import LeaderboardPanel from './components/LeaderboardPanel';
 import ChatPanel from './components/ChatPanel';
+import AskPanel from './components/AskPanel';
 
 const TABS = [
-  { id: 'feed', label: 'Live Feed' },
+  { id: 'feed', label: 'Feed' },
   { id: 'predict', label: 'Predict' },
-  { id: 'leaderboard', label: 'Leaderboard' },
+  { id: 'leaderboard', label: 'Ranks' },
   { id: 'chat', label: 'Chat' },
+  { id: 'ask', label: 'Ask' },
 ];
 
 export default function App() {
@@ -125,6 +127,7 @@ export default function App() {
                   loadingMatch={loading}
                 />
               )}
+              {activeTab === 'ask' && <AskPanel matchId={match.id} />}
             </div>
           </>
         )}
