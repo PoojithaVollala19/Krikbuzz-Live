@@ -135,13 +135,33 @@ function createWsHub({
     );
   }
 
+  function closeWithReason(ws, code, message) {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    try {
+      ws.send(JSON.stringify({ type: 'error', code, error: message }));
+    } catch (_) {}
+    setImmediate(() => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.close(code, message);
+      }
+    });
+    const killer = setTimeout(() => {
+      if (ws.readyState !== WebSocket.CLOSED) {
+        try {
+          ws.terminate();
+        } catch (_) {}
+      }
+    }, 1500);
+    if (typeof killer.unref === 'function') killer.unref();
+  }
+
   async function handleConnection(ws, request) {
     const url = new URL(request.url, 'http://localhost');
     const matchId = (url.searchParams.get('matchId') || '').trim();
     const sinceRaw = url.searchParams.get('since');
 
     if (!matchId) {
-      ws.close(CLOSE_CODES.MISSING_MATCH_ID, 'matchId query parameter is required');
+      closeWithReason(ws, CLOSE_CODES.MISSING_MATCH_ID, 'matchId query parameter is required');
       return;
     }
 
@@ -150,12 +170,12 @@ function createWsHub({
     if (sinceRaw !== null) {
       const trimmed = sinceRaw.trim();
       if (!/^\d+$/.test(trimmed)) {
-        ws.close(CLOSE_CODES.INVALID_SINCE, 'Invalid since parameter');
+        closeWithReason(ws, CLOSE_CODES.INVALID_SINCE, 'Invalid since parameter');
         return;
       }
       since = Number(trimmed);
       if (!Number.isSafeInteger(since) || since < 0) {
-        ws.close(CLOSE_CODES.INVALID_SINCE, 'Invalid since parameter');
+        closeWithReason(ws, CLOSE_CODES.INVALID_SINCE, 'Invalid since parameter');
         return;
       }
       hasSince = true;
@@ -170,9 +190,7 @@ function createWsHub({
           [matchId]
         );
         if (matchRows.length === 0) {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.close(CLOSE_CODES.MATCH_NOT_FOUND, 'Match not found');
-          }
+          closeWithReason(ws, CLOSE_CODES.MATCH_NOT_FOUND, 'Match not found');
           return;
         }
         verifiedMatches.set(matchId, Date.now() + 30_000);
