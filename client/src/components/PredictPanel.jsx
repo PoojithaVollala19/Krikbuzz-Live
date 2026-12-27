@@ -1,228 +1,283 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '../api/client';
 
-const BUCKET_OPTIONS = [
-  { id: '0-5', label: '0-5', hint: '0 to 5 runs' },
-  { id: '6-10', label: '6-10', hint: '6 to 10 runs' },
-  { id: '11+', label: '11+', hint: '11 or more runs' },
+const BUCKETS = [
+  { id: '0-5', label: '0–5', hint: 'Tight / Maiden zone', tag: 'DEFENSIVE' },
+  { id: '6-10', label: '6–10', hint: 'Steady rotation', tag: 'PAR OVER' },
+  { id: '11+', label: '11+', hint: 'Boundary surge', tag: 'POWER' },
 ];
 
-export default function PredictPanel({ match, user, leaderboard }) {
-  const [myPredictions, setMyPredictions] = useState([]);
-  const [loadingMine, setLoadingMine] = useState(false);
-  const [submittingBucket, setSubmittingBucket] = useState(null);
-  const [feedback, setFeedback] = useState(null);
+function computeTargetOver(match) {
+  const oversLimit = match.oversLimit || 20;
+  const currentOver = match.currentOver || Math.floor((match.legalBalls || 0) / 6) + 1;
 
-  const nextOver = match.nextOver || {
+  if (match.status === 'innings_break') {
+    return {
+      loopNum: match.loopNum,
+      innings: 2,
+      over: 1,
+      label: `Innings 2, Over 1 (Loop #${match.loopNum})`,
+    };
+  }
+
+  if (match.status === 'completed') {
+    return {
+      loopNum: match.loopNum + 1,
+      innings: 1,
+      over: 1,
+      label: `Loop #${match.loopNum + 1}, Innings 1, Over 1`,
+    };
+  }
+
+  if (currentOver >= oversLimit) {
+    if (match.currentInnings === 1) {
+      return {
+        loopNum: match.loopNum,
+        innings: 2,
+        over: 1,
+        label: `Innings 2, Over 1 (Loop #${match.loopNum})`,
+      };
+    }
+    return {
+      loopNum: match.loopNum + 1,
+      innings: 1,
+      over: 1,
+      label: `Loop #${match.loopNum + 1}, Innings 1, Over 1`,
+    };
+  }
+
+  return {
     loopNum: match.loopNum,
     innings: match.currentInnings,
-    over: Math.floor((match.legalBalls || 0) / 6) + 1,
+    over: currentOver + 1,
+    label: `Innings ${match.currentInnings}, Over ${currentOver + 1}`,
   };
+}
 
-  const ballsCompletedInCurrentOver = (match.legalBalls || 0) % 6;
-  const ballsUntilLock =
-    match.status === 'innings_break' || match.status === 'completed'
-      ? 1
-      : 6 - ballsCompletedInCurrentOver;
+export default function PredictPanel({ match, user, leaderboard, onNavigate }) {
+  const [predictions, setPredictions] = useState([]);
+  const [loadingList, setLoadingList] = useState(false);
+  const [submittingBucket, setSubmittingBucket] = useState(null);
+  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState('');
 
-  const loadMyPredictions = useCallback(async () => {
+  const target = computeTargetOver(match);
+  const ballsDoneInOver = (match.legalBalls || 0) % 6;
+  const ballsUntilLock = 6 - ballsDoneInOver;
+
+  const loadPredictions = useCallback(async () => {
     if (!user) {
-      setMyPredictions([]);
+      setPredictions([]);
       return;
     }
-    setLoadingMine(true);
+    setLoadingList(true);
     try {
-      const data = await apiFetch(`/api/matches/${encodeURIComponent(match.id)}/predictions`);
-      setMyPredictions(data.predictions || []);
+      const data = await apiFetch(
+        `/api/matches/${encodeURIComponent(match.id)}/predictions`
+      );
+      setPredictions(Array.isArray(data.predictions) ? data.predictions : []);
     } catch (err) {
-      if (err.status !== 401) {
-        setFeedback({ kind: 'error', text: err.message });
-      }
+      setError(err.message || 'Could not load your predictions.');
     } finally {
-      setLoadingMine(false);
+      setLoadingList(false);
     }
   }, [match.id, user]);
 
   useEffect(() => {
-    loadMyPredictions();
-  }, [loadMyPredictions, leaderboard]);
+    loadPredictions();
+  }, [loadPredictions, match.loopNum, match.currentInnings, match.currentOver, leaderboard]);
 
-  const currentPick = myPredictions.find(
+  const existingPick = predictions.find(
     (p) =>
-      p.loopNum === nextOver.loopNum &&
-      p.innings === nextOver.innings &&
-      p.over === nextOver.over
+      p.loopNum === target.loopNum &&
+      p.innings === target.innings &&
+      p.over === target.over
   );
 
-  async function handlePredict(bucket) {
-    if (!user || currentPick || submittingBucket) return;
+  async function handleSubmit(bucket) {
+    setError('');
+    setFeedback('');
     setSubmittingBucket(bucket);
-    setFeedback(null);
-
     try {
       const data = await apiFetch(
         `/api/matches/${encodeURIComponent(match.id)}/predictions`,
         {
           method: 'POST',
           body: {
-            innings: nextOver.innings,
-            over: nextOver.over,
+            innings: target.innings,
+            over: target.over,
             bucket,
           },
         }
       );
-      if (data.prediction) {
-        setMyPredictions((prev) => [data.prediction, ...prev]);
-        setFeedback({
-          kind: 'ok',
-          text: `Locked in "${bucket}" for Innings ${nextOver.innings}, Over ${nextOver.over}!`,
-        });
-      }
+      const created = data.prediction || data;
+      setFeedback(`Prediction locked in: ${bucket} runs for Over ${target.over}.`);
+      setPredictions((prev) => [
+        created,
+        ...prev.filter((p) => p.id !== created.id),
+      ]);
     } catch (err) {
-      setFeedback({ kind: 'error', text: err.message || 'Could not save prediction' });
-      loadMyPredictions();
+      setError(err.message || 'Could not place prediction.');
     } finally {
       setSubmittingBucket(null);
     }
   }
 
+  const settledList = predictions.filter(
+    (p) => p.points !== null && p.points !== undefined
+  );
+  const pendingList = predictions.filter(
+    (p) => p.points === null || p.points === undefined
+  );
+
   return (
-    <section className="card predict-card" aria-labelledby="predict-heading">
-      <div className="feed-header">
-        <h2 id="predict-heading" className="section-title">
-          Predict next over
-        </h2>
-        <span className="predict-target-pill">
-          Loop #{nextOver.loopNum} • Inn {nextOver.innings} • Over {nextOver.over}
-        </span>
-      </div>
-
-      {/* Countdown-style lock indicator */}
-      <div className={`lock-countdown${currentPick ? ' lock-countdown--locked' : ''}`}>
-        <div className="lock-countdown__top">
-          <span className="lock-countdown__label">
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              aria-hidden="true"
-            >
-              {currentPick ? (
-                <>
-                  <rect x="4" y="11" width="16" height="10" rx="2" />
-                  <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-                </>
-              ) : (
-                <>
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="M12 7v5l3 2" />
-                </>
-              )}
-            </svg>
-            {currentPick
-              ? `Locked: ${currentPick.bucket} runs`
-              : `Locks in ${ballsUntilLock} legal ball${ballsUntilLock === 1 ? '' : 's'}`}
-          </span>
-          <span className="lock-countdown__pts">10 exact • 3 near</span>
+    <section className="page-shell page-enter" aria-labelledby="predict-heading">
+      <header className="page-header-row">
+        <div>
+          <p className="eyebrow">Live Over Predictor · Exact +10 · Adjacent +3</p>
+          <h2 id="predict-heading" className="page-title">
+            Predictions Studio
+          </h2>
         </div>
-
-        <div className="lock-pips" aria-hidden="true">
-          {[1, 2, 3, 4, 5, 6].map((idx) => (
-            <span
-              key={idx}
-              className={`lock-pip${
-                idx <= ballsCompletedInCurrentOver ? ' lock-pip--done' : ' lock-pip--left'
-              }`}
-            />
-          ))}
+        <div className="lock-countdown-pill" role="status">
+          <span className="lock-countdown-dot" aria-hidden="true" />
+          Locks in <strong>{ballsUntilLock}</strong> legal ball
+          {ballsUntilLock === 1 ? '' : 's'}
         </div>
-      </div>
+      </header>
 
-      {!user && (
-        <div className="banner banner--info" role="status">
-          Log in or sign up above to lock your prediction for Over {nextOver.over}.
-        </div>
-      )}
-
-      {feedback && (
-        <p
-          className={`predict-feedback predict-feedback--${feedback.kind}`}
-          role={feedback.kind === 'error' ? 'alert' : 'status'}
-        >
-          {feedback.text}
-        </p>
-      )}
-
-      <div
-        className="bucket-grid"
-        role="group"
-        aria-label={`Prediction choices for Over ${nextOver.over}`}
-      >
-        {BUCKET_OPTIONS.map((opt) => {
-          const isSelected = currentPick?.bucket === opt.id;
-          const isDisabled = !user || Boolean(currentPick) || Boolean(submittingBucket);
-          return (
-            <button
-              key={opt.id}
-              type="button"
-              className={`bucket-btn${isSelected ? ' bucket-btn--selected' : ''}`}
-              disabled={isDisabled}
-              aria-pressed={isSelected}
-              onClick={() => handlePredict(opt.id)}
-            >
-              <span className="bucket-btn__title">{opt.label}</span>
-              <span className="bucket-btn__hint">{opt.hint}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {user && (
-        <div className="past-predictions">
-          <div className="feed-header">
-            <h3 className="subsection-title">My past results</h3>
-            {loadingMine && <span className="muted">Refreshing…</span>}
+      <div className="predict-studio-grid">
+        {/* Main Next-Over Call Panel */}
+        <div className="broadcast-panel predict-hero-card">
+          <div className="panel-header-inline">
+            <div>
+              <span className="eyebrow">Open Prediction Window</span>
+              <h3 className="panel-title">{target.label}</h3>
+            </div>
+            <span className={`state-tag ${existingPick ? 'is-locked' : 'is-open'}`}>
+              {existingPick ? 'PICK LOCKED IN' : 'WINDOW OPEN'}
+            </span>
           </div>
 
-          {myPredictions.length === 0 ? (
-            <p className="muted">No predictions placed yet on this match.</p>
+          <p className="panel-sub">
+            Total runs scored in the over including wides, no-balls, byes, and leg byes. Exact match scores <strong>10 pts</strong>; adjacent bucket scores <strong>3 pts</strong>.
+          </p>
+
+          {!user ? (
+            <div className="state-banner">
+              <p>Sign in with a free fan account to submit over predictions and earn leaderboard points.</p>
+              <a
+                href="/profile"
+                className="btn-primary"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate?.('/profile');
+                }}
+              >
+                Sign In / Create Account
+              </a>
+            </div>
           ) : (
-            <ol className="past-list">
-              {myPredictions.map((p) => {
-                const isPending = p.points === null || p.points === undefined;
-                const statusLabel = isPending
-                  ? 'Pending'
-                  : p.actualRuns === null
-                    ? 'Over skipped • 0 pts'
-                    : `Actual ${p.actualRuns} (${p.actualBucket}) • +${p.points} pts`;
-
-                const badgeClass = isPending
-                  ? 'pts-badge--pending'
-                  : p.points === 10
-                    ? 'pts-badge--exact'
-                    : p.points === 3
-                      ? 'pts-badge--near'
-                      : 'pts-badge--zero';
-
-                return (
-                  <li key={p.id} className="past-row">
-                    <div>
-                      <span className="past-row__over">
-                        Loop #{p.loopNum} • Inn {p.innings} Ov {p.over}
+            <>
+              <div className="bucket-grid" role="group" aria-label={`Pick runs bucket for ${target.label}`}>
+                {BUCKETS.map((b) => {
+                  const isPicked = existingPick?.bucket === b.id;
+                  const isBusy = submittingBucket === b.id;
+                  const disabled = Boolean(existingPick) || submittingBucket !== null;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      disabled={disabled}
+                      aria-pressed={isPicked}
+                      className={`bucket-card${isPicked ? ' bucket-card--selected' : ''}`}
+                      onClick={() => handleSubmit(b.id)}
+                    >
+                      <span className="bucket-card__tag">{b.tag}</span>
+                      <strong className="bucket-card__value">{b.label}</strong>
+                      <span className="bucket-card__hint">
+                        {isBusy ? 'Locking pick...' : isPicked ? 'Your locked pick' : b.hint}
                       </span>
-                      <span className="past-row__pick">Picked {p.bucket}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {existingPick && (
+                <div className="state-banner state-banner--success" role="status">
+                  You picked <strong>{existingPick.bucket} runs</strong> for {target.label}. Points settle automatically as soon as the over finishes.
+                </div>
+              )}
+
+              {feedback && !existingPick && (
+                <p className="success-text" role="status">{feedback}</p>
+              )}
+              {error && (
+                <p className="error-text" role="alert">{error}</p>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Pending & Settled History */}
+        <div className="broadcast-panel predict-history-card">
+          <div className="panel-header-inline">
+            <h3 className="panel-title">Your Calls</h3>
+            <span className="panel-meta">
+              {pendingList.length} pending · {settledList.length} settled
+            </span>
+          </div>
+
+          {!user ? (
+            <p className="panel-sub">Your pending and settled picks appear here after sign-in.</p>
+          ) : loadingList && predictions.length === 0 ? (
+            <div className="skeleton-list" aria-busy="true">
+              <div className="skeleton-row" />
+              <div className="skeleton-row" />
+            </div>
+          ) : predictions.length === 0 ? (
+            <div className="state-banner">
+              <p>No predictions placed yet. Pick a runs range to get started.</p>
+            </div>
+          ) : (
+            <ul className="history-list">
+              {predictions.slice(0, 12).map((p) => {
+                const settled = p.points !== null && p.points !== undefined;
+                return (
+                  <li key={p.id} className="history-item">
+                    <div>
+                      <strong className="history-title">
+                        Loop #{p.loopNum} · Inn {p.innings} · Ov {p.over}
+                      </strong>
+                      <span className="history-sub">
+                        Call: <strong>{p.bucket}</strong>
+                        {settled
+                          ? p.actualRuns === null
+                            ? ' · Over did not happen'
+                            : ` · Actual: ${p.actualRuns} (${p.actualBucket})`
+                          : ' · Awaiting over completion'}
+                      </span>
                     </div>
-                    <span className={`pts-badge ${badgeClass}`}>{statusLabel}</span>
+                    <span
+                      className={`points-badge ${
+                        !settled
+                          ? 'is-pending'
+                          : p.points === 10
+                            ? 'is-exact'
+                            : p.points > 0
+                              ? 'is-near'
+                              : 'is-miss'
+                      }`}
+                    >
+                      {settled ? `+${p.points} pts` : 'LIVE'}
+                    </span>
                   </li>
                 );
               })}
-            </ol>
+            </ul>
           )}
         </div>
-      )}
+      </div>
     </section>
   );
 }

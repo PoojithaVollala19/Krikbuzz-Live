@@ -1,7 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../api/client';
 
-const MAX_CHAT_CHARS = 300;
+const MAX_CHARS = 300;
+
+function formatTime(iso) {
+  try {
+    return new Date(iso).toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
 
 export default function ChatPanel({
   matchId,
@@ -10,6 +21,7 @@ export default function ChatPanel({
   onReloadChat,
   user,
   loadingMatch,
+  onNavigate,
 }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -20,148 +32,155 @@ export default function ChatPanel({
   function handleScroll() {
     const el = listRef.current;
     if (!el) return;
-    isAtBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 40;
+    isAtBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
   }
 
   useEffect(() => {
     const el = listRef.current;
-    if (el && isAtBottomRef.current) {
+    if (!el) return;
+    if (isAtBottomRef.current) {
       el.scrollTop = el.scrollHeight;
     }
   }, [messages.length]);
 
   async function handleSubmit(e) {
     e.preventDefault();
-    if (sending) return;
-
     const trimmed = text.trim();
-    if (!trimmed) {
-      setSendError('Please enter a message before sending.');
-      return;
-    }
-    if (trimmed.length > MAX_CHAT_CHARS) {
-      setSendError(`Message must be ${MAX_CHAT_CHARS} characters or fewer.`);
-      return;
-    }
+    if (!trimmed || sending) return;
 
-    setSending(true);
     setSendError('');
-    isAtBottomRef.current = true;
-
+    setSending(true);
     try {
       await apiFetch(`/api/matches/${encodeURIComponent(matchId)}/chat`, {
         method: 'POST',
         body: { text: trimmed },
       });
-      // Only clear input after successful send
       setText('');
+      isAtBottomRef.current = true;
     } catch (err) {
-      if (err.status === 401) {
-        setSendError('Session expired or not logged in. Please log in to chat.');
-      } else if (err.status === 422) {
-        setSendError(err.message || 'Message blocked by moderation.');
-      } else if (err.status === 429) {
-        setSendError(err.message || 'Rate limit: max 5 messages per 10 seconds.');
-      } else {
-        setSendError(err.message || 'Could not send message.');
-      }
+      setSendError(err.message || 'Could not send message.');
     } finally {
       setSending(false);
     }
   }
 
+  const remaining = MAX_CHARS - text.length;
+
   return (
-    <section className="card chat-card" aria-labelledby="chat-heading">
-      <div className="feed-header">
-        <h2 id="chat-heading" className="section-title">
-          Fan Chat
-        </h2>
-        <span className="muted">{messages.length} messages</span>
-      </div>
+    <section className="page-shell page-enter" aria-labelledby="chat-heading">
+      <header className="page-header-row">
+        <div>
+          <p className="eyebrow">Live Matchday Community · Moderated</p>
+          <h2 id="chat-heading" className="page-title">
+            Fan Zone Chat
+          </h2>
+        </div>
+        <span className="panel-meta">{messages.length} recent messages</span>
+      </header>
 
-      {loadingMatch ? (
-        <div className="empty-state" role="status">
-          <p>Loading chat…</p>
-        </div>
-      ) : chatError ? (
-        <div className="chat-load-error" role="alert">
-          <p>{chatError}</p>
-          <button type="button" className="btn-secondary" onClick={onReloadChat}>
-            Retry
-          </button>
-        </div>
-      ) : messages.length === 0 ? (
-        <div className="empty-state" role="status">
-          <p>No chat messages yet. Cheer on your team!</p>
-        </div>
-      ) : (
-        <ol
-          ref={listRef}
-          onScroll={handleScroll}
-          className="chat-list"
-          aria-label="Fan chat messages"
-        >
-          {messages.map((m) => {
-            const isMe = user && m.userId === user.id;
-            const timeStr = m.createdAt
-              ? new Date(m.createdAt).toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })
-              : '';
-            return (
-              <li
-                key={m.id}
-                className={`chat-msg${isMe ? ' chat-msg--me' : ''}`}
-              >
-                <div className="chat-msg__meta">
-                  <span className="chat-msg__name">{m.name}</span>
-                  {timeStr && <span className="chat-msg__time">{timeStr}</span>}
-                </div>
-                <p className="chat-msg__text">{m.text}</p>
-              </li>
-            );
-          })}
-        </ol>
-      )}
-
-      {!user ? (
-        <div className="banner banner--info" role="status">
-          Log in or sign up above to join the fan chat.
-        </div>
-      ) : (
-        <form className="chat-form" onSubmit={handleSubmit} noValidate>
-          {sendError && (
-            <p className="auth-error" role="alert">
-              {sendError}
-            </p>
-          )}
-
-          <div className="chat-input-header">
-            <label htmlFor="chat-input">Your message</label>
-            <span
-              className={`char-counter${text.length >= MAX_CHAT_CHARS ? ' char-counter--limit' : ''}`}
-            >
-              {text.length}/{MAX_CHAT_CHARS}
-            </span>
+      <div className="broadcast-panel chat-studio">
+        {loadingMatch ? (
+          <div className="skeleton-list" aria-busy="true">
+            <div className="skeleton-row" />
+            <div className="skeleton-row" />
+            <div className="skeleton-row" />
           </div>
-
-          <div className="chat-input-row">
-            <input
-              id="chat-input"
-              type="text"
-              maxLength={MAX_CHAT_CHARS}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="Say something about the match…"
-              disabled={sending}
-            />
-            <button type="submit" className="btn-primary" disabled={sending}>
-              {sending ? 'Sending…' : 'Send'}
+        ) : chatError ? (
+          <div className="state-banner state-banner--error" role="alert">
+            <p>{chatError}</p>
+            <button type="button" className="btn-primary" onClick={onReloadChat}>
+              Retry
             </button>
           </div>
-        </form>
-      )}
+        ) : (
+          <div
+            ref={listRef}
+            onScroll={handleScroll}
+            className="chat-thread"
+            aria-live="polite"
+            aria-label="Fan messages"
+          >
+            {messages.length === 0 ? (
+              <div className="state-banner">
+                <p>The stand is quiet so far. Start the conversation below.</p>
+              </div>
+            ) : (
+              messages.map((m) => {
+                const isOwn = user && m.name === user.name;
+                return (
+                  <article
+                    key={m.id}
+                    className={`chat-bubble${isOwn ? ' chat-bubble--own' : ''}`}
+                  >
+                    <div className="chat-bubble__head">
+                      <strong className="chat-author">{m.name}</strong>
+                      <span className="chat-time">{formatTime(m.createdAt)}</span>
+                    </div>
+                    <p className="chat-text">{m.text}</p>
+                  </article>
+                );
+              })
+            )}
+          </div>
+        )}
+
+        <div className="chat-composer-wrap">
+          {!user ? (
+            <div className="state-banner">
+              <p>Sign in as a fan to post in the live match chat.</p>
+              <a
+                href="/profile"
+                className="btn-primary"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate?.('/profile');
+                }}
+              >
+                Sign In to Chat
+              </a>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="chat-composer">
+              <div className="chat-input-header">
+                <label htmlFor="chat-message-input" className="composer-label">
+                  Message the stand
+                </label>
+                <span
+                  className={`char-counter${remaining < 30 ? ' is-low' : ''}`}
+                  aria-live="polite"
+                >
+                  {text.length}/{MAX_CHARS}
+                </span>
+              </div>
+
+              <div className="chat-input-row">
+                <input
+                  id="chat-message-input"
+                  type="text"
+                  maxLength={MAX_CHARS}
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  placeholder="Share your reaction to that delivery..."
+                  className="text-input"
+                />
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={sending || !text.trim()}
+                >
+                  {sending ? 'Sending...' : 'Send'}
+                </button>
+              </div>
+
+              {sendError && (
+                <p className="error-text" role="alert">
+                  {sendError}
+                </p>
+              )}
+            </form>
+          )}
+        </div>
+      </div>
     </section>
   );
 }

@@ -1,11 +1,9 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../api/client';
 import Scoreboard from './Scoreboard';
-import PitchScene from './PitchScene';
-import SeamDivider from './SeamDivider';
 import BallFeed from './BallFeed';
 
-export default function MatchPage({ match, balls, connectionState }) {
+export default function MatchPage({ match, balls, connectionState, onNavigate }) {
   const [selectedBall, setSelectedBall] = useState(null);
   const [selectedPlayer, setSelectedPlayer] = useState(null);
   const [playerStats, setPlayerStats] = useState(null);
@@ -68,8 +66,8 @@ export default function MatchPage({ match, balls, connectionState }) {
   }
 
   return (
-    <div className="match-page">
-      <div className="match-page__board">
+    <div className="live-centre-layout page-enter">
+      <div className="live-centre-main">
         <Scoreboard
           match={match}
           balls={balls}
@@ -79,25 +77,50 @@ export default function MatchPage({ match, balls, connectionState }) {
           selectedPlayer={selectedPlayer}
           onSelectPlayer={handleSelectPlayer}
         />
-      </div>
 
-      <div className="match-page__seam">
-        <SeamDivider label="Live Pitch &amp; Commentary" />
-      </div>
-
-      <div className="match-page__pitch-col">
-        <PitchScene latestBall={balls[0]} />
+        <div className="live-centre-shortcuts">
+          <a
+            href="/scorecard"
+            className="btn-secondary"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate?.('/scorecard');
+            }}
+          >
+            Full Scorecard &rarr;
+          </a>
+          <a
+            href="/predict"
+            className="btn-primary"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate?.('/predict');
+            }}
+          >
+            Predict Next Over
+          </a>
+          <a
+            href="/ask"
+            className="btn-ghost"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate?.('/ask');
+            }}
+          >
+            Ask Match AI
+          </a>
+        </div>
 
         {activeBall && (
-          <section className="cream-card inspector-card" aria-label="Selected ball details">
-            <div className="cream-card__head">
-              <h3 className="sb-subtitle">
-                Ball {activeBall.over}.{activeBall.ball} (Inn {activeBall.innings} • seq #
+          <section className="broadcast-panel inspector-card" aria-label="Selected ball details">
+            <div className="panel-header-inline">
+              <h3 className="panel-title">
+                Ball {activeBall.over}.{activeBall.ball} · Innings {activeBall.innings} (#
                 {activeBall.seq})
               </h3>
               <button
                 type="button"
-                className="btn btn-outline btn-xs"
+                className="btn-ghost-sm"
                 onClick={() => setSelectedBall(null)}
               >
                 Close
@@ -145,23 +168,23 @@ export default function MatchPage({ match, balls, connectionState }) {
         )}
 
         {selectedPlayer && (
-          <section className="cream-card inspector-card" aria-label="Selected player figures">
-            <div className="cream-card__head">
-              <h3 className="sb-subtitle">
+          <section className="broadcast-panel inspector-card" aria-label="Selected player figures">
+            <div className="panel-header-inline">
+              <h3 className="panel-title">
                 {selectedPlayer.name} ({selectedPlayer.role})
               </h3>
               <button
                 type="button"
-                className="btn btn-outline btn-xs"
+                className="btn-ghost-sm"
                 onClick={() => setSelectedPlayer(null)}
               >
                 Close
               </button>
             </div>
             {loadingPlayer && !playerStats ? (
-              <p className="sb-muted">Loading figures…</p>
+              <p className="panel-sub">Loading figures…</p>
             ) : !playerStats ? (
-              <p className="sb-muted">No completed deliveries recorded yet in this innings.</p>
+              <p className="panel-sub">No completed deliveries recorded yet in this innings.</p>
             ) : selectedPlayer.role === 'batter' ? (
               <dl className="inspector-dl">
                 <div>
@@ -211,7 +234,7 @@ export default function MatchPage({ match, balls, connectionState }) {
         )}
       </div>
 
-      <div className="match-page__feed-col">
+      <div className="live-centre-feed">
         <BallFeed
           balls={balls}
           selectedBallSeq={activeBall?.seq ?? null}

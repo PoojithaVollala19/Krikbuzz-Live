@@ -37,7 +37,7 @@ function describeResult(ball) {
     return { badge: '6', badgeKind: 'six', detail: 'SIX • 6 runs' };
   }
   if (ball.runsOffBat === 0) {
-    return { badge: '0', badgeKind: 'dot', detail: 'No run' };
+    return { badge: '•', badgeKind: 'dot', detail: 'Dot ball • No run' };
   }
   return {
     badge: String(ball.runsOffBat),
@@ -48,26 +48,41 @@ function describeResult(ball) {
 
 export default function BallFeed({ balls, selectedBallSeq, onSelectBall }) {
   return (
-    <section className="cream-card feed-card" aria-labelledby="feed-heading">
-      <div className="cream-card__head">
-        <h2 id="feed-heading" className="sb-title">
-          Commentary Feed
-        </h2>
-        <span className="sb-muted">{balls.length} balls (tap for details)</span>
+    <section className="broadcast-panel feed-card" aria-labelledby="feed-heading">
+      <div className="panel-header-inline">
+        <div>
+          <h2 id="feed-heading" className="panel-title">
+            Ball-by-Ball Commentary
+          </h2>
+          <p className="panel-sub">Select any delivery to inspect match context</p>
+        </div>
+        <span className="panel-meta">{balls.length} deliveries</span>
       </div>
 
       {balls.length === 0 ? (
-        <div className="empty-state" role="status">
+        <div className="state-banner" role="status">
           <p>No deliveries yet for this innings. Waiting for the next ball…</p>
         </div>
       ) : (
         <div className="feed-scroll">
           <ol className="ball-list" id="ball-feed">
-            {balls.map((ball) => {
+            {balls.map((ball, idx) => {
               const outcome = describeResult(ball);
               const isSelected = selectedBallSeq === ball.seq;
+              const isOverCap = ball.isLegal && ball.ball === 6;
               return (
-                <li key={ball.seq}>
+                <li
+                  key={ball.seq}
+                  className={idx === 0 ? 'ball-item-newest' : undefined}
+                >
+                  {isOverCap && (
+                    <div className="over-divider">
+                      <span>End of Over {ball.over}</span>
+                      <span>
+                        {ball.scoreRuns}/{ball.scoreWickets}
+                      </span>
+                    </div>
+                  )}
                   <button
                     type="button"
                     className={`ball-row ball-row--${outcome.badgeKind}${
