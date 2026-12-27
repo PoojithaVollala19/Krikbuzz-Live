@@ -76,10 +76,17 @@ function validateDemoMatchRules() {
 
   const seenOutcomes = new Set();
 
+  const loop1Canonical = generateDemoMatch(1, oversLimit);
+
   for (let loop = 1; loop <= 10; loop += 1) {
     const match = generateDemoMatch(loop, oversLimit);
     const repeat = generateDemoMatch(loop, oversLimit);
     assert.deepEqual(match, repeat, `Seed determinism failed on loop ${loop}`);
+    assert.deepEqual(
+      match.deliveries,
+      loop1Canonical.deliveries,
+      `Canonical demo loop ${loop} must replay Loop 1 exactly`
+    );
 
     validateInnings(match.innings1, {
       battingTeamName: 'India',
@@ -96,6 +103,13 @@ function validateDemoMatchRules() {
     });
 
     for (const b of match.deliveries) {
+      if (b.extraType) seenOutcomes.add(b.extraType);
+      else if (b.isWicket) seenOutcomes.add('wicket');
+      else seenOutcomes.add(String(b.runsOffBat));
+    }
+
+    const legacyMatch = generateDemoMatch(loop, oversLimit, 2026, { legacySeed: true });
+    for (const b of legacyMatch.deliveries) {
       if (b.extraType) seenOutcomes.add(b.extraType);
       else if (b.isWicket) seenOutcomes.add('wicket');
       else seenOutcomes.add(String(b.runsOffBat));

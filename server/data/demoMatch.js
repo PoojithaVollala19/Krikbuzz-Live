@@ -207,10 +207,17 @@ function generateInnings({ innings, battingTeamName, bowlingTeamName, oversLimit
 }
 
 /**
- * Deterministically generate a complete 2-innings match for a given seed/loopNum.
+ * Deterministically generate a complete 2-innings match for demo playback.
+ * Uses a canonical seed matching server/data/demoCommentary.json on every loop so
+ * all loops replay the exact same saved commentary lines (unless legacySeed=true).
  */
-function generateDemoMatch(loopNum = 1, oversLimit = Number(process.env.DEMO_OVERS) || 20, baseSeed = 2026) {
-  const seed = baseSeed + loopNum * 1009;
+function generateDemoMatch(
+  loopNum = 1,
+  oversLimit = Number(process.env.DEMO_OVERS) || 20,
+  baseSeed = 2026,
+  { legacySeed = false } = {}
+) {
+  const seed = legacySeed ? baseSeed + loopNum * 1009 : baseSeed + 1009;
   const rng = createRng(seed);
 
   const innings1 = generateInnings({

@@ -7,6 +7,7 @@ const AUTO_CLOSE_SECONDS = 30;
 export default function MatchSummaryModal({ matchId, loopNum, onClose }) {
   const dialogRef = useRef(null);
   const [scorecard, setScorecard] = useState(null);
+  const [summaries, setSummaries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [secondsLeft, setSecondsLeft] = useState(AUTO_CLOSE_SECONDS);
@@ -40,26 +41,43 @@ export default function MatchSummaryModal({ matchId, loopNum, onClose }) {
     async function fetchSummary() {
       setLoading(true);
       setError('');
+      const encodedId = encodeURIComponent(matchId);
       try {
-        const data = await apiFetch(
-          `/api/matches/${encodeURIComponent(matchId)}/scorecard?loop=${loopNum}`,
-          { token: null }
-        );
+        const [data, sumData] = await Promise.all([
+          apiFetch(`/api/matches/${encodedId}/scorecard?loop=${loopNum}`, {
+            token: null,
+          }),
+          apiFetch(`/api/matches/${encodedId}/summaries?loop=${loopNum}`, {
+            token: null,
+          }).catch(() => ({ summaries: [] })),
+        ]);
         if (!cancelled) {
           setScorecard(data);
+          setSummaries(Array.isArray(sumData?.summaries) ? sumData.summaries : []);
           setLoading(false);
         }
-        // Refresh once after 800ms so async final-over prediction points are reflected
+        // Refresh once after 1200ms so async final-over points & AI summary are reflected
         setTimeout(async () => {
           if (cancelled) return;
           try {
-            const refreshed = await apiFetch(
-              `/api/matches/${encodeURIComponent(matchId)}/scorecard?loop=${loopNum}`,
-              { token: null }
-            );
-            if (!cancelled) setScorecard(refreshed);
+            const [refreshed, refreshedSums] = await Promise.all([
+              apiFetch(`/api/matches/${encodedId}/scorecard?loop=${loopNum}`, {
+                token: null,
+              }),
+              apiFetch(`/api/matches/${encodedId}/summaries?loop=${loopNum}`, {
+                token: null,
+              }).catch(() => ({ summaries: [] })),
+            ]);
+            if (!cancelled) {
+              setScorecard(refreshed);
+              setSummaries(
+                Array.isArray(refreshedSums?.summaries)
+                  ? refreshedSums.summaries
+                  : []
+              );
+            }
           } catch (_) {}
-        }, 800);
+        }, 1200);
       } catch (err) {
         if (!cancelled) {
           setError(err.message || 'Could not load match summary.');
@@ -169,6 +187,35 @@ export default function MatchSummaryModal({ matchId, loopNum, onClose }) {
                   <p className="muted">No predictions placed in Loop #{loopNum}.</p>
                 )}
               </div>
+
+              {summaries.length > 0 && (
+                <div className="summary-recap-grid">
+                  <h3 className="subsection-title">AI Innings Recaps</h3>
+                  {summaries.map((sum) => (
+                    <section
+                      key={sum.innings}
+                      className="summary-recap-card"
+                      aria-label={`Innings ${sum.innings} AI summary`}
+                    >
+                      <div className="summary-recap-card__head">
+                        <span className="eyebrow">
+                          Innings {sum.innings}
+                          {sum.battingTeam ? ` · ${sum.battingTeam}` : ''}
+                        </span>
+                        <span className="panel-meta">
+                          {sum.totalRuns}/{sum.totalWickets} ({sum.totalOvers} ov)
+                        </span>
+                      </div>
+                      <p className="summary-recap-card__text">{sum.summaryText}</p>
+                      <ul className="summary-highlights-list">
+                        {(sum.highlights || []).map((hl, idx) => (
+                          <li key={idx}>{hl}</li>
+                        ))}
+                      </ul>
+                    </section>
+                  ))}
+                </div>
+              )}
 
               <InningsScorecardList innings={scorecard.innings} />
             </>
