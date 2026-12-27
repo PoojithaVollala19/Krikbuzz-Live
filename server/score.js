@@ -323,6 +323,211 @@ function getNextPredictableTarget(matchRow, latestBallInCurrentInnings = null) {
   return { loopNum: loopNum + 1, innings: 1, over: 1 };
 }
 
+function buildInningsScorecard(balls, inningsNum, defaultBattingTeam, defaultBowlingTeam) {
+  if (balls.length === 0) return null;
+
+  const battersMap = new Map();
+  const bowlersMap = new Map();
+  const extras = { total: 0, wides: 0, noballs: 0, byes: 0, legbyes: 0 };
+  let totalRuns = 0;
+  let totalWickets = 0;
+  let legalBalls = 0;
+
+  for (const b of balls) {
+    const runsOffBat = Number(b.runs_off_bat ?? b.runsOffBat) || 0;
+    const ballExtras = Number(b.extras) || 0;
+    const extraType = b.extra_type ?? b.extraType ?? null;
+    const ballTotal = Number(b.total_runs ?? b.totalRuns) || runsOffBat + ballExtras;
+    const isLegal = b.is_legal !== undefined ? Boolean(b.is_legal) : Boolean(b.isLegal);
+    const isFour = b.is_four !== undefined ? Boolean(b.is_four) : runsOffBat === 4;
+    const isSix = b.is_six !== undefined ? Boolean(b.is_six) : runsOffBat === 6;
+    const isWicket = b.is_wicket !== undefined ? Boolean(b.is_wicket) : Boolean(b.isWicket);
+    const wicketType = b.wicket_type ?? b.wicketType ?? 'out';
+    const playerOut = b.player_out ?? b.playerOut ?? b.batsman;
+
+    totalRuns += ballTotal;
+    if (isLegal) legalBalls += 1;
+    if (isWicket) totalWickets += 1;
+
+    extras.total += ballExtras;
+    if (extraType === 'wide') extras.wides += ballExtras;
+    else if (extraType === 'noball') extras.noballs += ballExtras;
+    else if (extraType === 'bye') extras.byes += ballExtras;
+    else if (extraType === 'legbye') extras.legbyes += ballExtras;
+
+    if (!battersMap.has(b.batsman)) {
+      battersMap.set(b.batsman, {
+        name: b.batsman,
+        runs: 0,
+        balls: 0,
+        fours: 0,
+        sixes: 0,
+        out: false,
+        dismissal: 'not out',
+      });
+    }
+    const bat = battersMap.get(b.batsman);
+    bat.runs += runsOffBat;
+    if (extraType !== 'wide') {
+      bat.balls += 1;
+    }
+    if (isFour) bat.fours += 1;
+    if (isSix) bat.sixes += 1;
+
+    if (isWicket) {
+      if (!battersMap.has(playerOut)) {
+        battersMap.set(playerOut, {
+          name: playerOut,
+          runs: 0,
+          balls: 0,
+          fours: 0,
+          sixes: 0,
+          out: false,
+          dismissal: 'not out',
+        });
+      }
+      const outBatter = battersMap.get(playerOut);
+      outBatter.out = true;
+      outBatter.dismissal = `${wicketType} b ${b.bowler}`;
+    }
+
+    if (!bowlersMap.has(b.bowler)) {
+      bowlersMap.set(b.bowler, { name: b.bowler, legalBalls: 0, runs: 0, wickets: 0 });
+    }
+    const bowl = bowlersMap.get(b.bowler);
+    if (isLegal) bowl.legalBalls += 1;
+    // Byes and leg-byes do not count against bowler's runs conceded
+    if (extraType !== 'bye' && extraType !== 'legbye') {
+      bowl.runs += ballTotal;
+    }
+    if (isWicket) bowl.wickets += 1;
+  }
+
+  const batters = Array.from(battersMap.values()).map((bat) => ({
+    ...bat,
+    strikeRate: bat.balls > 0 ? Number(((bat.runs * 100) / bat.balls).toFixed(2)) : 0,
+  }));
+
+  const bowlers = Array.from(bowlersMap.values()).map((bowl) => ({
+    name: bowl.name,
+    overs: formatOvers(bowl.legalBalls),
+    legalBalls: bowl.legalBalls,
+    runs: bowl.runs,
+    wickets: bowl.wickets,
+    economy: bowl.legalBalls > 0 ? Number(((bowl.runs * 6) / bowl.legalBalls).toFixed(2)) : 0,
+  }));
+
+  return {
+    innings: inningsNum,
+    battingTeam: balls[0].batting_team || defaultBattingTeam,
+    bowlingTeam: defaultBowlingTeam,
+    totalRuns,
+    totalWickets,
+    overs: formatOvers(legalBalls),
+    legalBalls,
+    runRate: calculateRunRate(totalRuns, legalBalls),
+    extras,
+    batters,
+    bowlers,
+  };
+}
+
+function computeResultFromInnings(innings1, innings2, oversLimit) {
+  if (!innings1 || !innings2) return null;
+  const target = innings1.totalRuns + 1;
+  if (innings2.totalRuns >= target) {
+    const wicketsLeft = 10 - innings2.totalWickets;
+    return `${innings2.battingTeam} won by ${wicketsLeft} wicket${wicketsLeft === 1 ? '' : 's'}`;
+  }
+  const innings2Ended =
+    innings2.totalWickets >= 10 || innings2.legalBalls >= oversLimit * 6;
+  if (!innings2Ended) return null;
+
+  if (innings2.totalRuns === innings1.totalRuns) {
+    return 'Match tied';
+  }
+  const margin = innings1.totalRuns - innings2.totalRuns;
+  return `${innings1.battingTeam} won by ${margin} run${margin === 1 ? '' : 's'}`;
+}
+
+/**
+ * Pure full scorecard calculation from stored balls of one loop.
+ */
+function buildFullScorecard(matchRow, loopNum, loopBalls) {
+  const inn1Balls = loopBalls.filter((b) => Number(b.innings) === 1);
+  const inn2Balls = loopBalls.filter((b) => Number(b.innings) === 2);
+
+  const innings1 = buildInningsScorecard(
+    inn1Balls,
+    1,
+    matchRow.team_home,
+    matchRow.team_away
+  );
+  const innings2 = buildInningsScorecard(
+    inn2Balls,
+    2,
+    matchRow.team_away,
+    matchRow.team_home
+  );
+
+  const innings = [innings1, innings2].filter(Boolean);
+  const computedResult = computeResultFromInnings(
+    innings1,
+    innings2,
+    Number(matchRow.overs_limit) || 20
+  );
+  const result =
+    loopNum === Number(matchRow.loop_num)
+      ? matchRow.result_text || computedResult
+      : computedResult;
+
+  // Compute top scorer across the loop
+  const allBatters = innings.flatMap((inn) => inn.batters);
+  let topScorer = null;
+  if (allBatters.length > 0) {
+    const maxRuns = Math.max(...allBatters.map((b) => b.runs));
+    const tied = allBatters.filter((b) => b.runs === maxRuns);
+    topScorer = {
+      name: tied.map((b) => b.name).join(' & '),
+      runs: tied[0].runs,
+      balls: tied[0].balls,
+      tied: tied.length > 1,
+      players: tied.map((b) => ({ name: b.name, runs: b.runs, balls: b.balls })),
+    };
+  }
+
+  // Compute best bowler (highest wickets, tiebreak lowest runs conceded, then economy)
+  const allBowlers = innings.flatMap((inn) => inn.bowlers);
+  let bestBowler = null;
+  if (allBowlers.length > 0) {
+    const sorted = [...allBowlers].sort(
+      (a, b) => b.wickets - a.wickets || a.runs - b.runs || a.economy - b.economy
+    );
+    const best = sorted[0];
+    if (best.wickets > 0 || best.legalBalls > 0) {
+      bestBowler = {
+        name: best.name,
+        wickets: best.wickets,
+        runs: best.runs,
+        overs: best.overs,
+        economy: best.economy,
+      };
+    }
+  }
+
+  return {
+    matchId: matchRow.id,
+    loopNum,
+    title: matchRow.title,
+    status: loopNum < Number(matchRow.loop_num) ? 'completed' : matchRow.status,
+    target: innings1 ? innings1.totalRuns + 1 : null,
+    result,
+    innings,
+    topScorer,
+    bestBowler,
+  };
+}
+
 module.exports = {
   PREDICTION_BUCKETS,
   formatOvers,
@@ -333,4 +538,5 @@ module.exports = {
   runsToBucket,
   scorePrediction,
   getNextPredictableTarget,
+  buildFullScorecard,
 };

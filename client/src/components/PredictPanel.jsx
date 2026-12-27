@@ -11,13 +11,19 @@ export default function PredictPanel({ match, user, leaderboard }) {
   const [myPredictions, setMyPredictions] = useState([]);
   const [loadingMine, setLoadingMine] = useState(false);
   const [submittingBucket, setSubmittingBucket] = useState(null);
-  const [feedback, setFeedback] = useState(null); // { kind: 'ok'|'error', text }
+  const [feedback, setFeedback] = useState(null);
 
   const nextOver = match.nextOver || {
     loopNum: match.loopNum,
     innings: match.currentInnings,
     over: Math.floor((match.legalBalls || 0) / 6) + 1,
   };
+
+  const ballsCompletedInCurrentOver = (match.legalBalls || 0) % 6;
+  const ballsUntilLock =
+    match.status === 'innings_break' || match.status === 'completed'
+      ? 1
+      : 6 - ballsCompletedInCurrentOver;
 
   const loadMyPredictions = useCallback(async () => {
     if (!user) {
@@ -84,28 +90,60 @@ export default function PredictPanel({ match, user, leaderboard }) {
     <section className="card predict-card" aria-labelledby="predict-heading">
       <div className="feed-header">
         <h2 id="predict-heading" className="section-title">
-          Predict next over runs
+          Predict next over
         </h2>
         <span className="predict-target-pill">
           Loop #{nextOver.loopNum} • Inn {nextOver.innings} • Over {nextOver.over}
         </span>
       </div>
 
-      <p className="muted predict-rules">
-        Exact bucket = <strong>10 pts</strong>, adjacent bucket = <strong>3 pts</strong>. Locks as
-        soon as the first ball of Over {nextOver.over} is bowled.
-      </p>
+      {/* Countdown-style lock indicator */}
+      <div className={`lock-countdown${currentPick ? ' lock-countdown--locked' : ''}`}>
+        <div className="lock-countdown__top">
+          <span className="lock-countdown__label">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              aria-hidden="true"
+            >
+              {currentPick ? (
+                <>
+                  <rect x="4" y="11" width="16" height="10" rx="2" />
+                  <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                </>
+              ) : (
+                <>
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 7v5l3 2" />
+                </>
+              )}
+            </svg>
+            {currentPick
+              ? `Locked: ${currentPick.bucket} runs`
+              : `Locks in ${ballsUntilLock} legal ball${ballsUntilLock === 1 ? '' : 's'}`}
+          </span>
+          <span className="lock-countdown__pts">10 exact • 3 near</span>
+        </div>
+
+        <div className="lock-pips" aria-hidden="true">
+          {[1, 2, 3, 4, 5, 6].map((idx) => (
+            <span
+              key={idx}
+              className={`lock-pip${
+                idx <= ballsCompletedInCurrentOver ? ' lock-pip--done' : ' lock-pip--left'
+              }`}
+            />
+          ))}
+        </div>
+      </div>
 
       {!user && (
         <div className="banner banner--info" role="status">
-          Log in or sign up above to predict Over {nextOver.over} and climb the leaderboard.
-        </div>
-      )}
-
-      {currentPick && (
-        <div className="banner banner--locked" role="status">
-          Locked in for Innings {nextOver.innings}, Over {nextOver.over}:{' '}
-          <strong>{currentPick.bucket}</strong> runs
+          Log in or sign up above to lock your prediction for Over {nextOver.over}.
         </div>
       )}
 
@@ -118,7 +156,11 @@ export default function PredictPanel({ match, user, leaderboard }) {
         </p>
       )}
 
-      <div className="bucket-grid" role="group" aria-label={`Prediction choices for Over ${nextOver.over}`}>
+      <div
+        className="bucket-grid"
+        role="group"
+        aria-label={`Prediction choices for Over ${nextOver.over}`}
+      >
         {BUCKET_OPTIONS.map((opt) => {
           const isSelected = currentPick?.bucket === opt.id;
           const isDisabled = !user || Boolean(currentPick) || Boolean(submittingBucket);

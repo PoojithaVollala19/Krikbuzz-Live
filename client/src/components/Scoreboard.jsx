@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from 'react';
+
 function formatBallChip(ball) {
   if (ball.isWicket) return { label: 'W', kind: 'wicket', text: 'Wicket' };
   if (ball.extraType === 'wide') {
@@ -19,9 +21,59 @@ function formatBallChip(ball) {
   return { label: String(ball.runsOffBat), kind: 'normal', text: `${ball.runsOffBat} runs` };
 }
 
+function teamCode(name) {
+  if (!name) return 'TM';
+  return name.slice(0, 3).toUpperCase();
+}
+
 export default function Scoreboard({ match, balls, connectionState }) {
+  const [eventBanner, setEventBanner] = useState(null);
+  const initialSeqRef = useRef(balls[0]?.seq ?? null);
+  const lastBannerSeqRef = useRef(balls[0]?.seq ?? null);
+
+  const latestBall = balls[0];
+
+  useEffect(() => {
+    if (!latestBall) return;
+    // Skip banner on initial mount so page load doesn't flash stale historical events
+    if (initialSeqRef.current === latestBall.seq && lastBannerSeqRef.current === latestBall.seq) {
+      return;
+    }
+    if (lastBannerSeqRef.current === latestBall.seq) return;
+    lastBannerSeqRef.current = latestBall.seq;
+
+    let nextBanner = null;
+    if (latestBall.isWicket) {
+      nextBanner = {
+        kind: 'wicket',
+        tag: 'WICKET',
+        text: `${latestBall.bowler} gets ${latestBall.playerOut || latestBall.batsman}!`,
+      };
+    } else if (latestBall.isSix) {
+      nextBanner = {
+        kind: 'six',
+        tag: 'SIX',
+        text: `${latestBall.batsman} launches ${latestBall.bowler} over the rope!`,
+      };
+    } else if (latestBall.isFour) {
+      nextBanner = {
+        kind: 'four',
+        tag: 'FOUR',
+        text: `${latestBall.batsman} threads it to the boundary!`,
+      };
+    }
+
+    if (!nextBanner) return;
+    setEventBanner({ ...nextBanner, seq: latestBall.seq });
+    const timer = setTimeout(() => {
+      setEventBanner((prev) => (prev && prev.seq === latestBall.seq ? null : prev));
+    }, 2200);
+
+    return () => clearTimeout(timer);
+  }, [latestBall]);
+
   const currentOver =
-    match.currentOver || (balls[0] ? balls[0].over : Math.floor((match.legalBalls || 0) / 6) + 1);
+    match.currentOver || (latestBall ? latestBall.over : Math.floor((match.legalBalls || 0) / 6) + 1);
 
   const thisOverBalls = balls
     .filter(
@@ -53,12 +105,16 @@ export default function Scoreboard({ match, balls, connectionState }) {
   return (
     <section className="card scoreboard" aria-labelledby="match-title">
       <div className="scoreboard__top">
-        <div>
+        <div className="match-heading">
           <p className="eyebrow">
             {match.format} • Innings {match.currentInnings} • Loop #{match.loopNum}
           </p>
           <h2 id="match-title" className="match-teams">
-            {match.teamHome} vs {match.teamAway}
+            <span className="team-badge" aria-hidden="true">{teamCode(match.teamHome)}</span>
+            <span>{match.teamHome}</span>
+            <span className="vs-sep">vs</span>
+            <span>{match.teamAway}</span>
+            <span className="team-badge team-badge--away" aria-hidden="true">{teamCode(match.teamAway)}</span>
           </h2>
         </div>
 
@@ -72,11 +128,26 @@ export default function Scoreboard({ match, balls, connectionState }) {
         </span>
       </div>
 
+      {eventBanner && (
+        <div
+          key={eventBanner.seq}
+          className={`event-banner event-banner--${eventBanner.kind}`}
+          role="status"
+          aria-live="polite"
+        >
+          <span className="event-banner__tag">{eventBanner.tag}</span>
+          <span className="event-banner__text">{eventBanner.text}</span>
+        </div>
+      )}
+
       <div className="score-main" aria-live="polite">
         <div className="score-main__left">
-          <span className="batting-team">{match.battingTeam}</span>
+          <span className="batting-team">{match.battingTeam} Batting</span>
           <div className="score-figures">
-            <strong className="score-runs">
+            <strong
+              key={`${match.runs}-${match.wickets}`}
+              className="score-runs score-runs--animate"
+            >
               {match.runs}/{match.wickets}
             </strong>
             <span className="score-overs">
